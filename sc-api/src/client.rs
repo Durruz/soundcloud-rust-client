@@ -19,7 +19,9 @@ const CID_RE: &str = r#"client_id\?:"([A-Za-z0-9]{16,64})""#;
 pub struct SoundCloudClient {
     http: reqwest::blocking::Client,
     client_id: String,
-    token: Option<String>,
+    /// OAuth token, mutable through `&self` so the client can be shared
+    /// across UI/worker threads.
+    token: Arc<Mutex<Option<String>>>,
     /// Track cache keyed by numeric id — avoids re-fetching on every click.
     tracks: Arc<Mutex<HashMap<u64, Track>>>,
 }
@@ -39,21 +41,24 @@ impl SoundCloudClient {
                 .build()
                 .expect("http client"),
             client_id: client_id.unwrap_or_default(),
-            token: None,
+            token: Arc::new(Mutex::new(None)),
             tracks: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     /// OAuth token (with or without the `OAuth ` prefix). Only needed for
     /// private endpoints: `me`, history, downloads of protected tracks.
-    pub fn set_token(&mut self, token: Option<String>) {
-        self.token = token
+    pub fn set_token(&self, token: Option<String>) {
+        let clean = token
             .map(|t| t.trim().trim_start_matches("OAuth").trim().to_string())
             .filter(|t| !t.is_empty());
+        if let Ok(mut g) = self.token.lock() {
+            *g = clean;
+        }
     }
 
     pub fn is_authenticated(&self) -> bool {
-        self.token.is_some()
+        self.token.lock().map(|g| g.is_some()).unwrap_or(false)
     }
 
     /// Public web client_id, scraped once per process from soundcloud.com.
@@ -78,7 +83,8 @@ impl SoundCloudClient {
         let mut h = HeaderMap::new();
         h.insert(USER_AGENT, HeaderValue::from_static(UA));
         h.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        if let Some(t) = &self.token {
+        let token = self.token.lock().ok().and_then(|g| g.clone());
+        if let Some(t) = token {
             if let Ok(v) = HeaderValue::from_str(&format!("OAuth {t}")) {
                 h.insert(AUTHORIZATION, v);
             }
