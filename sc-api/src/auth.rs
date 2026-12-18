@@ -106,7 +106,10 @@ pub fn exchange_code(
         .build()?;
     let resp = http
         .post(TOKEN_URL)
-        .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
         .header("Accept", "application/json")
         .form(&[
             ("grant_type", "authorization_code"),
@@ -129,16 +132,16 @@ pub fn exchange_code(
 }
 
 /// Refresh an expired access token.
-pub fn refresh_token(
-    client_id: &str,
-    refresh: &str,
-) -> crate::Result<TokenResponse> {
+pub fn refresh_token(client_id: &str, refresh: &str) -> crate::Result<TokenResponse> {
     let http = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(20))
         .build()?;
     let resp = http
         .post(TOKEN_URL)
-        .header("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        .header(
+            "Content-Type",
+            "application/x-www-form-urlencoded; charset=UTF-8",
+        )
         .header("Accept", "application/json")
         .form(&[
             ("grant_type", "refresh_token"),
@@ -160,7 +163,11 @@ pub fn refresh_token(
 
 /// Minimal loopback HTTP server on `127.0.0.1:port` that waits for the OAuth
 /// callback and returns the full callback URL. Runs one request, then exits.
-pub fn wait_for_callback(port: u16, expected_state: &str, timeout: std::time::Duration) -> crate::Result<String> {
+pub fn wait_for_callback(
+    port: u16,
+    expected_state: &str,
+    timeout: std::time::Duration,
+) -> crate::Result<String> {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 

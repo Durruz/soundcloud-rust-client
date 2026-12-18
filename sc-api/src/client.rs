@@ -103,11 +103,18 @@ impl SoundCloudClient {
     /// Raw GET against the internal API.
     pub fn get(&self, path: &str, params: &[(&str, String)]) -> Result<serde_json::Value> {
         let cid = self.cid()?;
-        let mut p: Vec<(String, String)> =
-            params.iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
+        let mut p: Vec<(String, String)> = params
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect();
         p.push(("client_id".to_string(), cid));
         let url = format!("{API}{path}");
-        let resp = self.http.get(&url).headers(self.headers()).query(&p).send()?;
+        let resp = self
+            .http
+            .get(&url)
+            .headers(self.headers())
+            .query(&p)
+            .send()?;
         let status = resp.status();
         let body = resp.text()?;
         if !status.is_success() {
@@ -120,13 +127,21 @@ impl SoundCloudClient {
         Ok(serde_json::from_str(&body)?)
     }
 
-    fn get_t<T: serde::de::DeserializeOwned>(&self, path: &str, params: &[(&str, String)]) -> Result<T> {
+    fn get_t<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        params: &[(&str, String)],
+    ) -> Result<T> {
         Ok(serde_json::from_value(self.get(path, params)?)?)
     }
 
     /// Collection endpoints return `{"collection": [...]}`; a few
     /// (e.g. `/tracks?ids=`) return a bare array — both are accepted.
-    fn coll<T: serde::de::DeserializeOwned>(&self, path: &str, params: &[(&str, String)]) -> Result<Vec<T>> {
+    fn coll<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        params: &[(&str, String)],
+    ) -> Result<Vec<T>> {
         let v = self.get(path, params)?;
         let arr = if v.is_array() {
             v
@@ -138,7 +153,12 @@ impl SoundCloudClient {
         Ok(serde_json::from_value(arr)?)
     }
 
-    fn page<'a>(&self, mut params: Vec<(&'a str, String)>, limit: Option<usize>, offset: Option<usize>) -> Vec<(&'a str, String)> {
+    fn page<'a>(
+        &self,
+        mut params: Vec<(&'a str, String)>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Vec<(&'a str, String)> {
         params.push(("limit", limit.unwrap_or(25).to_string()));
         params.push(("offset", offset.unwrap_or(0).to_string()));
         params
@@ -216,7 +236,10 @@ impl SoundCloudClient {
     ) -> Result<Vec<Track>> {
         let mut p = vec![(
             "ids",
-            ids.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(","),
+            ids.iter()
+                .map(|i| i.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
         )];
         if let Some(pl) = playlist_id {
             p.push(("playlistId", pl.to_string()));
@@ -229,7 +252,11 @@ impl SoundCloudClient {
 
     pub fn track_comments(&self, id: ResourceId, threaded: bool) -> Result<Vec<serde_json::Value>> {
         let t = self.track_id_of(id)?;
-        let p = self.page(vec![("threaded", u32::from(threaded).to_string())], Some(25), None);
+        let p = self.page(
+            vec![("threaded", u32::from(threaded).to_string())],
+            Some(25),
+            None,
+        );
         Ok(self.coll(&format!("/tracks/{t}/comments"), &p)?)
     }
 
@@ -245,7 +272,7 @@ impl SoundCloudClient {
 
     pub fn related_tracks(&self, id: ResourceId) -> Result<Vec<Track>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/related"), &[])? )
+        Ok(self.coll(&format!("/tracks/{t}/related"), &[])?)
     }
 
     pub fn track_playlists(&self, id: ResourceId) -> Result<Vec<Playlist>> {
@@ -370,29 +397,69 @@ impl SoundCloudClient {
         self.get_user(ResourceId::Url(format!("{BASE}/{username}")))
     }
 
-    pub fn user_tracks(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<Track>> {
+    pub fn user_tracks(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Track>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(&format!("/users/{u}/tracks"), &self.page(vec![], limit, offset))?)
+        Ok(self.coll(
+            &format!("/users/{u}/tracks"),
+            &self.page(vec![], limit, offset),
+        )?)
     }
 
-    pub fn user_playlists(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<Playlist>> {
+    pub fn user_playlists(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Playlist>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(&format!("/users/{u}/playlists"), &self.page(vec![], limit, offset))?)
+        Ok(self.coll(
+            &format!("/users/{u}/playlists"),
+            &self.page(vec![], limit, offset),
+        )?)
     }
 
-    pub fn user_followers(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<User>> {
+    pub fn user_followers(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<User>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(&format!("/users/{u}/followers"), &self.page(vec![], limit, offset))?)
+        Ok(self.coll(
+            &format!("/users/{u}/followers"),
+            &self.page(vec![], limit, offset),
+        )?)
     }
 
-    pub fn user_followings(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<User>> {
+    pub fn user_followings(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<User>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(&format!("/users/{u}/followings"), &self.page(vec![], limit, offset))?)
+        Ok(self.coll(
+            &format!("/users/{u}/followings"),
+            &self.page(vec![], limit, offset),
+        )?)
     }
 
-    pub fn user_reposts(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<serde_json::Value>> {
+    pub fn user_reposts(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<serde_json::Value>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(&format!("/stream/users/{u}/reposts"), &self.page(vec![], limit, offset))?)
+        Ok(self.coll(
+            &format!("/stream/users/{u}/reposts"),
+            &self.page(vec![], limit, offset),
+        )?)
     }
 
     fn user_id_of(&self, id: ResourceId) -> Result<String> {
@@ -419,7 +486,12 @@ impl SoundCloudClient {
     pub fn playlist_tracks(&self, id: ResourceId) -> Result<Vec<Track>> {
         let p = self.get_playlist(id)?;
         self.get_tracks(
-            &p.tracks.clone().unwrap_or_default().iter().map(|t| t.track.id).collect::<Vec<u64>>(),
+            &p.tracks
+                .clone()
+                .unwrap_or_default()
+                .iter()
+                .map(|t| t.track.id)
+                .collect::<Vec<u64>>(),
             Some(p.id),
             p.secret_token.as_deref(),
         )
@@ -428,7 +500,13 @@ impl SoundCloudClient {
     // ==================== Search ====================
 
     /// `kind`: None (everything) | "tracks" | "users" | "playlists" | "albums"
-    pub fn search(&self, q: &str, kind: Option<&str>, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<SearchItem>> {
+    pub fn search(
+        &self,
+        q: &str,
+        kind: Option<&str>,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<SearchItem>> {
         let path = match kind {
             None => "/search",
             Some("tracks") => "/search/tracks",
@@ -467,9 +545,15 @@ impl SoundCloudClient {
         };
         let p = self.page(vec![("q", q.to_string())], limit, offset);
         let v = self.get(path, &p)?;
-        let next = v.get("next_href").and_then(|x| x.as_str()).map(|s| s.to_string());
-        let items: Vec<SearchItem> =
-            serde_json::from_value(v.get("collection").cloned().ok_or(crate::Error::Unresolvable)?)?;
+        let next = v
+            .get("next_href")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
+        let items: Vec<SearchItem> = serde_json::from_value(
+            v.get("collection")
+                .cloned()
+                .ok_or(crate::Error::Unresolvable)?,
+        )?;
         for it in &items {
             if let SearchItem::Track(t) = it {
                 if t.track.media.is_some() {
@@ -481,12 +565,26 @@ impl SoundCloudClient {
     }
 
     /// User's tracks with pagination.
-    pub fn user_tracks_page(&self, id: ResourceId, limit: Option<usize>, offset: Option<usize>) -> Result<Page<Track>> {
+    pub fn user_tracks_page(
+        &self,
+        id: ResourceId,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Page<Track>> {
         let u = self.user_id_of(id)?;
-        let v = self.get(&format!("/users/{u}/tracks"), &self.page(vec![], limit, offset))?;
-        let next = v.get("next_href").and_then(|x| x.as_str()).map(|s| s.to_string());
-        let items: Vec<Track> =
-            serde_json::from_value(v.get("collection").cloned().ok_or(crate::Error::Unresolvable)?)?;
+        let v = self.get(
+            &format!("/users/{u}/tracks"),
+            &self.page(vec![], limit, offset),
+        )?;
+        let next = v
+            .get("next_href")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
+        let items: Vec<Track> = serde_json::from_value(
+            v.get("collection")
+                .cloned()
+                .ok_or(crate::Error::Unresolvable)?,
+        )?;
         for t in &items {
             if t.track.media.is_some() {
                 self.remember(t);
@@ -499,13 +597,24 @@ impl SoundCloudClient {
     pub fn next_page<T: serde::de::DeserializeOwned>(&self, next_href: &str) -> Result<Page<T>> {
         let path = url_to_api(next_href);
         let v = self.get(&path, &[])?;
-        let next = v.get("next_href").and_then(|x| x.as_str()).map(|s| s.to_string());
-        let items: Vec<T> =
-            serde_json::from_value(v.get("collection").cloned().ok_or(crate::Error::Unresolvable)?)?;
+        let next = v
+            .get("next_href")
+            .and_then(|x| x.as_str())
+            .map(|s| s.to_string());
+        let items: Vec<T> = serde_json::from_value(
+            v.get("collection")
+                .cloned()
+                .ok_or(crate::Error::Unresolvable)?,
+        )?;
         Ok(Page { items, next })
     }
 
-    pub fn tag_tracks(&self, tag: &str, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<Track>> {
+    pub fn tag_tracks(
+        &self,
+        tag: &str,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<Track>> {
         let p = self.page(vec![], limit, offset);
         Ok(self.coll(&format!("/recent-tracks/{tag}"), &p)?)
     }
@@ -517,18 +626,24 @@ impl SoundCloudClient {
         Ok(self.get_t("/me", &[])?)
     }
 
-    pub fn my_history(&self, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<serde_json::Value>> {
+    pub fn my_history(
+        &self,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<serde_json::Value>> {
         self.require_auth()?;
         Ok(self.coll("/me/play-history/tracks", &self.page(vec![], limit, offset))?)
     }
 
-    pub fn my_stream(&self, limit: Option<usize>, offset: Option<usize>) -> Result<Vec<serde_json::Value>> {
+    pub fn my_stream(
+        &self,
+        limit: Option<usize>,
+        offset: Option<usize>,
+    ) -> Result<Vec<serde_json::Value>> {
         self.require_auth()?;
         Ok(self.coll("/stream", &self.page(vec![], limit, offset))?)
     }
 }
-
-
 
 /// Transcoding URLs best-first (sq > bitrate), used by stream resolvers.
 fn ranked_transcoding_urls(track: &crate::models::BaseTrack) -> Vec<String> {

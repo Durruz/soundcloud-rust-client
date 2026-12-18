@@ -177,7 +177,11 @@ impl App {
         self.error = None;
         self.results.clear();
         self.next_page = None;
-        let kind = if self.kind.is_empty() { None } else { Some(self.kind.clone()) };
+        let kind = if self.kind.is_empty() {
+            None
+        } else {
+            Some(self.kind.clone())
+        };
         spawn_client(
             ctx.clone(),
             self.tx.clone(),
@@ -191,7 +195,9 @@ impl App {
     }
 
     fn load_more(&mut self, ctx: &egui::Context) {
-        let Some(next) = self.next_page.clone() else { return };
+        let Some(next) = self.next_page.clone() else {
+            return;
+        };
         if self.searching {
             return;
         }
@@ -208,7 +214,11 @@ impl App {
     /// Play `track` with `queue` as the playlist (queue_pos set to its index).
     fn play_track(&mut self, ctx: &egui::Context, track: Track, queue: Vec<Track>) {
         self.queue = queue;
-        self.queue_pos = self.queue.iter().position(|t| t.track.id == track.track.id).unwrap_or(0);
+        self.queue_pos = self
+            .queue
+            .iter()
+            .position(|t| t.track.id == track.track.id)
+            .unwrap_or(0);
         self.current = Some(track.clone());
         self.stream = None;
         self.loading_stream = true;
@@ -224,7 +234,10 @@ impl App {
                 Ok((full, info))
             },
             |res| match res {
-                Ok((full, info)) => Msg::Stream { track: full, res: Ok(info) },
+                Ok((full, info)) => Msg::Stream {
+                    track: full,
+                    res: Ok(info),
+                },
                 Err(e) => Msg::Stream {
                     track: Track::default(),
                     res: Err(e),
@@ -252,7 +265,11 @@ impl App {
         if self.queue.is_empty() {
             return;
         }
-        let prev = if self.queue_pos == 0 { self.queue.len() - 1 } else { self.queue_pos - 1 };
+        let prev = if self.queue_pos == 0 {
+            self.queue.len() - 1
+        } else {
+            self.queue_pos - 1
+        };
         self.play_from_queue(ctx, prev);
     }
 
@@ -290,7 +307,9 @@ impl App {
     }
 
     fn request_cover(&mut self, ctx: &egui::Context, url: &str) {
-        if url.is_empty() || self.covers.contains_key(url) || self.covers_pending.iter().any(|u| u == url)
+        if url.is_empty()
+            || self.covers.contains_key(url)
+            || self.covers_pending.iter().any(|u| u == url)
         {
             return;
         }
@@ -321,8 +340,9 @@ impl App {
                 let cb = auth::wait_for_callback(17422, &pkce.state, Duration::from_secs(300))
                     .map_err(|e| e.to_string())?;
                 let (code, _state) = auth::parse_callback(&cb)?;
-                let tok = auth::exchange_code(&client_id, &code, &pkce.verifier, auth::REDIRECT_URI)
-                    .map_err(|e| e.to_string())?;
+                let tok =
+                    auth::exchange_code(&client_id, &code, &pkce.verifier, auth::REDIRECT_URI)
+                        .map_err(|e| e.to_string())?;
                 Ok(tok.access_token)
             })();
             let _ = tx.send(Msg::LoginResult(res));
@@ -331,7 +351,9 @@ impl App {
     }
 
     fn download_current(&mut self, ctx: &egui::Context) {
-        let Some(stream) = self.stream.clone() else { return };
+        let Some(stream) = self.stream.clone() else {
+            return;
+        };
         if stream.url.is_empty() || self.downloading {
             return;
         }
@@ -359,7 +381,16 @@ impl App {
                 let dest_str = dest.to_string_lossy().to_string();
                 // ffmpeg handles both progressive files and HLS playlists.
                 let status = std::process::Command::new("ffmpeg")
-                    .args(["-hide_banner", "-loglevel", "error", "-y", "-i", &url, "-vn", &dest_str])
+                    .args([
+                        "-hide_banner",
+                        "-loglevel",
+                        "error",
+                        "-y",
+                        "-i",
+                        &url,
+                        "-vn",
+                        &dest_str,
+                    ])
                     .status()
                     .map_err(|e| format!("ffmpeg: {e}"))?;
                 if !status.success() {
@@ -459,7 +490,13 @@ impl App {
 
 fn sanitize(s: &str) -> String {
     s.chars()
-        .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect::<String>()
         .trim()
         .to_string()
@@ -516,17 +553,26 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.heading(RichText::new("SoundCloud").strong());
                 ui.separator();
-                if ui.selectable_label(self.tab == Tab::Search, "Поиск").clicked() {
+                if ui
+                    .selectable_label(self.tab == Tab::Search, "Поиск")
+                    .clicked()
+                {
                     self.tab = Tab::Search;
                 }
-                if ui.selectable_label(self.tab == Tab::Account, "Аккаунт").clicked() {
+                if ui
+                    .selectable_label(self.tab == Tab::Account, "Аккаунт")
+                    .clicked()
+                {
                     self.tab = Tab::Account;
                     if self.logged_in && self.me.is_none() {
                         self.fetch_profile(&ctx);
                     }
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(if self.theme_light { "🌙" } else { "☀" }).clicked() {
+                    if ui
+                        .button(if self.theme_light { "🌙" } else { "☀" })
+                        .clicked()
+                    {
                         self.theme_light = !self.theme_light;
                         self.apply_theme(&ctx);
                     }
@@ -544,7 +590,9 @@ impl eframe::App for App {
         });
 
         egui::Panel::bottom("player").show(ui, |ui| self.player_bar(ui, &ctx));
-        egui::Panel::left("side").default_size(220.0).show(ui, |ui| self.sidebar(ui, &ctx));
+        egui::Panel::left("side")
+            .default_size(220.0)
+            .show(ui, |ui| self.sidebar(ui, &ctx));
         egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {
             Tab::Search => self.search_view(ui, &ctx),
             Tab::Account => self.account_view(ui, &ctx),
@@ -655,7 +703,10 @@ impl App {
                             let tex = cover_key.as_ref().and_then(|k| self.covers.get(k));
                             let resp = ui.horizontal(|ui| {
                                 if let Some(tex) = tex {
-                                    ui.add(egui::Image::from_texture((tex.id(), Vec2::splat(40.0))));
+                                    ui.add(egui::Image::from_texture((
+                                        tex.id(),
+                                        Vec2::splat(40.0),
+                                    )));
                                 } else {
                                     if let Some(k) = &cover_key {
                                         if !self.covers_pending.contains(k) {
@@ -739,7 +790,11 @@ impl App {
         if self.next_page.is_some() {
             ui.add_space(4.0);
             if ui
-                .button(if self.searching { "Загрузка…" } else { "Загрузить ещё" })
+                .button(if self.searching {
+                    "Загрузка…"
+                } else {
+                    "Загрузить ещё"
+                })
                 .clicked()
             {
                 self.load_more(ctx);
@@ -754,7 +809,11 @@ impl App {
                     _ => None,
                 })
                 .collect();
-            let queue = if queue.is_empty() { vec![t.clone()] } else { queue };
+            let queue = if queue.is_empty() {
+                vec![t.clone()]
+            } else {
+                queue
+            };
             self.play_track(ctx, t, queue);
         }
     }
@@ -779,7 +838,8 @@ impl App {
                         .hint_text("OAuth access token")
                         .desired_width(420.0),
                 );
-                if ui.button("Использовать токен").clicked() && !self.token.trim().is_empty() {
+                if ui.button("Использовать токен").clicked() && !self.token.trim().is_empty()
+                {
                     let tok = self.token.trim().to_string();
                     self.client.set_token(Some(tok.clone()));
                     self.token = tok;
@@ -836,7 +896,10 @@ impl App {
                     .as_ref()
                     .and_then(|u| u.username.clone().or(u.full_name.clone()))
                     .unwrap_or_default();
-                if ui.button(format!("▶ {} — {}", t.track.title, artist)).clicked() {
+                if ui
+                    .button(format!("▶ {} — {}", t.track.title, artist))
+                    .clicked()
+                {
                     to_play = Some(t.clone());
                 }
             }
@@ -917,7 +980,11 @@ impl App {
             if seekable && (pos_secs - pos.as_secs_f32()).abs() > 0.5 {
                 self.audio.seek(Duration::from_secs_f32(pos_secs));
             }
-            ui.label(format!("{} / {}", fmt_secs(pos.as_secs()), fmt_secs(dur.as_secs())));
+            ui.label(format!(
+                "{} / {}",
+                fmt_secs(pos.as_secs()),
+                fmt_secs(dur.as_secs())
+            ));
             ui.add_space(8.0);
             let mut vol = self.audio.volume();
             ui.label("🔊");

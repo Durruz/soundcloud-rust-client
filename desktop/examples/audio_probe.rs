@@ -13,8 +13,19 @@ fn main() {
     let playlist = std::env::args().nth(1).expect("local playlist path");
     let mut child = Command::new("ffmpeg")
         .args([
-            "-hide_banner", "-loglevel", "error", "-nostdin", "-i", &playlist,
-            "-f", "f32le", "-ac", "2", "-ar", "48000", "-",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-nostdin",
+            "-i",
+            &playlist,
+            "-f",
+            "f32le",
+            "-ac",
+            "2",
+            "-ar",
+            "48000",
+            "-",
         ])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

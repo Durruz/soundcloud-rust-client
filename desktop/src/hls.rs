@@ -89,7 +89,11 @@ fn unique_dir() -> PathBuf {
 
 /// Download the whole HLS stream to a temp dir and return its local playlist.
 /// Cancellable via `cancel.token != token`.
-pub fn download_all(playlist_url: &str, cancel: &Arc<Shared>, token: u64) -> Result<LocalHls, String> {
+pub fn download_all(
+    playlist_url: &str,
+    cancel: &Arc<Shared>,
+    token: u64,
+) -> Result<LocalHls, String> {
     let client = http_client()?;
     let body = fetch_bytes(&client, playlist_url)?;
     let text = String::from_utf8_lossy(&body).to_string();
@@ -130,32 +134,30 @@ pub fn download_all(playlist_url: &str, cancel: &Arc<Shared>, token: u64) -> Res
         let dir2 = dir.clone();
         let client2 = client.clone();
         let cancel_shared = cancel.clone();
-        handles.push(std::thread::spawn(move || {
-            loop {
-                if cancel_shared.token.load(Ordering::SeqCst) != token {
-                    return;
-                }
-                if err.lock().map(|g| g.is_some()).unwrap_or(true) {
-                    return;
-                }
-                let i = next.fetch_add(1, Ordering::SeqCst);
-                if i >= total {
-                    return;
-                }
-                let url = &segs[i as usize];
-                let name = format!("seg{i:05}.m4s");
-                let path = dir2.join(&name);
-                match fetch_bytes(&client2, url) {
-                    Ok(bytes) => {
-                        if fs::write(&path, &bytes).is_err() {
-                            *err.lock().unwrap() = Some("запись сегмента не удалась".into());
-                            return;
-                        }
-                    }
-                    Err(e) => {
-                        *err.lock().unwrap() = Some(e);
+        handles.push(std::thread::spawn(move || loop {
+            if cancel_shared.token.load(Ordering::SeqCst) != token {
+                return;
+            }
+            if err.lock().map(|g| g.is_some()).unwrap_or(true) {
+                return;
+            }
+            let i = next.fetch_add(1, Ordering::SeqCst);
+            if i >= total {
+                return;
+            }
+            let url = &segs[i as usize];
+            let name = format!("seg{i:05}.m4s");
+            let path = dir2.join(&name);
+            match fetch_bytes(&client2, url) {
+                Ok(bytes) => {
+                    if fs::write(&path, &bytes).is_err() {
+                        *err.lock().unwrap() = Some("запись сегмента не удалась".into());
                         return;
                     }
+                }
+                Err(e) => {
+                    *err.lock().unwrap() = Some(e);
+                    return;
                 }
             }
         }));

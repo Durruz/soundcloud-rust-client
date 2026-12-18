@@ -3,7 +3,11 @@ use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("HTTP {status} for {url}: {body}")]
-    Http { status: u16, url: String, body: String },
+    Http {
+        status: u16,
+        url: String,
+        body: String,
+    },
     #[error("client_id not found (SoundCloud changed the page?)")]
     ClientId,
     #[error("URL/ID does not resolve to a resource")]

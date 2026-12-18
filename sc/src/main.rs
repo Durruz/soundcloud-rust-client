@@ -55,12 +55,14 @@ fn run(
     out: Option<String>,
     threaded: bool,
 ) -> sc_api::Result<()> {
-    let mut client = SoundCloudClient::default();
+    let client = SoundCloudClient::default();
     if let Some(t) = token {
         client.set_token(Some(t.clone()));
     }
     let res_id = |i: usize| -> Result<ResourceId, sc_api::Error> {
-        pos.get(i).map(|s| ResourceId::from(s.as_str())).ok_or(sc_api::Error::Unresolvable)
+        pos.get(i)
+            .map(|s| ResourceId::from(s.as_str()))
+            .ok_or(sc_api::Error::Unresolvable)
     };
 
     match cmd {
@@ -73,9 +75,7 @@ fn run(
             } else {
                 for i in &items {
                     match i {
-                        SearchItem::Track(t) => {
-                            print_track_line(t, "TRACK")
-                        }
+                        SearchItem::Track(t) => print_track_line(t, "TRACK"),
                         SearchItem::User(u) => {
                             println!(
                                 "USER     @{:<24} {}",
@@ -110,7 +110,10 @@ fn run(
                 println!("Title:      {}", t.track.title);
                 println!("Id:         {}", t.track.id);
                 if let Some(u) = t.user.as_ref() {
-                    let name = u.username.as_deref().map(|x| format!("@{x}"))
+                    let name = u
+                        .username
+                        .as_deref()
+                        .map(|x| format!("@{x}"))
                         .or_else(|| u.full_name.clone())
                         .unwrap_or_default();
                     println!("Artist:     {name}");
@@ -119,9 +122,27 @@ fn run(
                     println!("Genre:      {g}");
                 }
                 println!("Duration:   {}", fmt_ms(t.track.duration));
-                println!("Plays:      {}", t.track.playback_count.map(|v| v.to_string()).unwrap_or_default());
-                println!("Likes:      {}", t.track.likes_count.map(|v| v.to_string()).unwrap_or_default());
-                println!("Reposts:    {}", t.track.reposts_count.map(|v| v.to_string()).unwrap_or_default());
+                println!(
+                    "Plays:      {}",
+                    t.track
+                        .playback_count
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
+                );
+                println!(
+                    "Likes:      {}",
+                    t.track
+                        .likes_count
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
+                );
+                println!(
+                    "Reposts:    {}",
+                    t.track
+                        .reposts_count
+                        .map(|v| v.to_string())
+                        .unwrap_or_default()
+                );
                 if let Some(a) = &t.track.artwork_url {
                     println!("Cover:      {a}");
                 }
@@ -142,7 +163,10 @@ fn run(
                     .chars()
                     .take(120)
                     .collect::<String>();
-                let user = c.pointer("/user/username").and_then(|u| u.as_str()).unwrap_or("?");
+                let user = c
+                    .pointer("/user/username")
+                    .and_then(|u| u.as_str())
+                    .unwrap_or("?");
                 println!("@{user}: {body}");
             }
         }
@@ -152,11 +176,31 @@ fn run(
             if as_json {
                 println!("{}", serde_json::to_string_pretty(&u).unwrap());
             } else {
-                println!("Name:       {} {}", u.basic.full_name.as_deref().unwrap_or(""), u.basic.username.as_deref().map(|x| format!("@{x}")).unwrap_or_default());
-                println!("Followers:  {}", u.followers_count.map(|v| v.to_string()).unwrap_or_default());
-                println!("Tracks:     {}", u.track_count.map(|v| v.to_string()).unwrap_or_default());
-                println!("Playlists:  {}", u.playlist_count.map(|v| v.to_string()).unwrap_or_default());
-                println!("URL:        {}", u.basic.permalink_url.as_deref().unwrap_or(""));
+                println!(
+                    "Name:       {} {}",
+                    u.basic.full_name.as_deref().unwrap_or(""),
+                    u.basic
+                        .username
+                        .as_deref()
+                        .map(|x| format!("@{x}"))
+                        .unwrap_or_default()
+                );
+                println!(
+                    "Followers:  {}",
+                    u.followers_count.map(|v| v.to_string()).unwrap_or_default()
+                );
+                println!(
+                    "Tracks:     {}",
+                    u.track_count.map(|v| v.to_string()).unwrap_or_default()
+                );
+                println!(
+                    "Playlists:  {}",
+                    u.playlist_count.map(|v| v.to_string()).unwrap_or_default()
+                );
+                println!(
+                    "URL:        {}",
+                    u.basic.permalink_url.as_deref().unwrap_or("")
+                );
             }
         }
         "tracks" => {
@@ -168,14 +212,23 @@ fn run(
         "playlists" => {
             let id = res_id(0)?;
             for p in client.user_playlists(id, limit, None)? {
-                println!("PLAYLIST {:#44} ({} tracks) {}", p.title, p.track_count.unwrap_or(0), p.permalink_url.as_deref().unwrap_or(""));
+                println!(
+                    "PLAYLIST {:#44} ({} tracks) {}",
+                    p.title,
+                    p.track_count.unwrap_or(0),
+                    p.permalink_url.as_deref().unwrap_or("")
+                );
             }
         }
         "playlist" | "album" => {
             let id = res_id(0)?;
             for (i, t) in client.playlist_tracks(id)?.iter().enumerate() {
                 println!("{:>3}. {}", i + 1, t.track.title);
-                println!("     {}  {}", fmt_ms(t.track.duration), t.track.permalink_url);
+                println!(
+                    "     {}  {}",
+                    fmt_ms(t.track.duration),
+                    t.track.permalink_url
+                );
             }
         }
         "stream" | "url" => {
@@ -188,24 +241,46 @@ fn run(
             println!("kind:    {:?}", si.kind);
             println!("preset:  {}", si.preset);
             println!("quality: {}", si.quality.as_deref().unwrap_or("-"));
-            println!("url:     {}", if si.url.is_empty() { "(none)" } else { &si.url });
+            println!(
+                "url:     {}",
+                if si.url.is_empty() { "(none)" } else { &si.url }
+            );
         }
         "login" => {
             let cid = SoundCloudClient::resolve_client_id()?;
             let pkce = sc_api::auth::new_pkce();
             let url = sc_api::auth::authorize_url(&cid, sc_api::auth::REDIRECT_URI, &pkce);
-            println!("Open in browser:
+            println!(
+                "Open in browser:
 {url}
-(waiting for callback on :17422, 5 min)");
-            let cb = sc_api::auth::wait_for_callback(17422, &pkce.state, std::time::Duration::from_secs(300))?;
-            let (code, _) = sc_api::auth::parse_callback(&cb).map_err(|e| sc_api::Error::Http { status: 400, url: cb.clone(), body: e })?;
-            let tok = sc_api::auth::exchange_code(&cid, &code, &pkce.verifier, sc_api::auth::REDIRECT_URI)?;
+(waiting for callback on :17422, 5 min)"
+            );
+            let cb = sc_api::auth::wait_for_callback(
+                17422,
+                &pkce.state,
+                std::time::Duration::from_secs(300),
+            )?;
+            let (code, _) = sc_api::auth::parse_callback(&cb).map_err(|e| sc_api::Error::Http {
+                status: 400,
+                url: cb.clone(),
+                body: e,
+            })?;
+            let tok = sc_api::auth::exchange_code(
+                &cid,
+                &code,
+                &pkce.verifier,
+                sc_api::auth::REDIRECT_URI,
+            )?;
             println!("access_token: {}", tok.access_token);
         }
         "searchpage" => {
             let q = pos.first().ok_or(sc_api::Error::Unresolvable)?;
             let page = client.search_page(q, kind.as_deref(), limit.or(Some(5)), None)?;
-            println!("items: {}  next: {:?}", page.items.len(), page.next.is_some());
+            println!(
+                "items: {}  next: {:?}",
+                page.items.len(),
+                page.next.is_some()
+            );
             if let Some(n) = &page.next {
                 let p2 = client.next_page::<SearchItem>(n)?;
                 println!("page2: {} items", p2.items.len());
@@ -219,11 +294,20 @@ fn run(
                 .track
                 .title
                 .chars()
-                .map(|c| if c.is_whitespace() || c.is_ascii_punctuation() { '_' } else { c })
+                .map(|c| {
+                    if c.is_whitespace() || c.is_ascii_punctuation() {
+                        '_'
+                    } else {
+                        c
+                    }
+                })
                 .collect::<String>();
             let dest = out.clone().unwrap_or_else(|| format!("{dest_name}.m4a"));
-            download_with_ffmpeg(&url, &dest)
-                .map_err(|e| sc_api::Error::Http { status: 1, url: String::new(), body: e })?;
+            download_with_ffmpeg(&url, &dest).map_err(|e| sc_api::Error::Http {
+                status: 1,
+                url: String::new(),
+                body: e,
+            })?;
             println!("saved: {dest}");
         }
         "me" => {
@@ -261,16 +345,18 @@ fn download_with_ffmpeg(url: &str, dest: &str) -> Result<(), String> {
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
-        return Err(
-            String::from_utf8_lossy(&out.stderr).chars().take(400).collect::<String>()
-        );
+        return Err(String::from_utf8_lossy(&out.stderr)
+            .chars()
+            .take(400)
+            .collect::<String>());
     }
     Ok(())
 }
 
-
 fn print_track_line(t: &sc_api::Track, tag: &str) {
-    let artist = t.user.as_ref()
+    let artist = t
+        .user
+        .as_ref()
         .and_then(|u| u.username.as_deref().map(|x| format!("@{x}")))
         .or_else(|| t.user.as_ref().and_then(|u| u.full_name.clone()))
         .unwrap_or_default();
@@ -283,7 +369,8 @@ fn print_track_line(t: &sc_api::Track, tag: &str) {
     );
 }
 fn print_help() {
-    println!("sc — SoundCloud terminal client (unofficial v2 API, no key)
+    println!(
+        "sc — SoundCloud terminal client (unofficial v2 API, no key)
 
 Usage:
   sc search <query> [--kind tracks|users|playlists|albums] [-n 25] [--json]
@@ -305,5 +392,6 @@ Usage:
 Options:
   --json        raw JSON output
   --token <t>   OAuth token (for 'me', protected downloads)
-  -n, --limit N max items (default 25)");
+  -n, --limit N max items (default 25)"
+    );
 }

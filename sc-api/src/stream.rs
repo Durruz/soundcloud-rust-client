@@ -63,14 +63,16 @@ fn bitrate(preset: &str) -> u32 {
     let last = preset.rsplit('_').next().unwrap_or("");
     match last.strip_suffix('k').and_then(|s| s.parse().ok()) {
         Some(b) => b,
-        None => preset
-            .rsplit('_')
-            .take(2)
-            .collect::<Vec<_>>()
-            .join("")
-            .replace('_', "")
-            .parse()
-            .unwrap_or(0),
+        None => {
+            let parts = preset.split('_').collect::<Vec<_>>();
+            parts[parts.len().saturating_sub(2)..]
+                .join("")
+                .chars()
+                .filter(char::is_ascii_digit)
+                .collect::<String>()
+                .parse()
+                .unwrap_or(0)
+        }
     }
 }
 
@@ -103,5 +105,83 @@ pub fn needs_drm(track: &BaseTrack) -> Result<()> {
         Err(Error::DrmProtected)
     } else {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::{Media, TranscodingFormat};
+
+    fn transcoding(protocol: &str, preset: &str, quality: &str, snipped: bool) -> Transcoding {
+        Transcoding {
+            url: format!("https://example.test/{preset}"),
+            preset: preset.into(),
+            format: TranscodingFormat {
+                protocol: protocol.into(),
+                ..Default::default()
+            },
+            quality: quality.into(),
+            snipped,
+            ..Default::default()
+        }
+    }
+
+    fn track(transcodings: Vec<Transcoding>) -> BaseTrack {
+        BaseTrack {
+            media: Some(Media { transcodings }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn full_progressive_beats_hls_drm_and_previews() {
+        let track = track(vec![
+            transcoding("hls", "aac_160k", "sq", false),
+            transcoding("progressive", "mp3_1_0", "sq", true),
+            transcoding("ctr-encrypted-hls", "aac_160k", "sq", false),
+            transcoding("progressive", "mp3_1_0", "sq", false),
+        ]);
+
+        let best = best_transcoding(&track).unwrap();
+        assert_eq!(best.format.protocol, "progressive");
+        assert!(!best.snipped);
+        assert_eq!(classify(&track), StreamKind::Progressive);
+        assert!(needs_drm(&track).is_ok());
+    }
+
+    #[test]
+    fn concrete_sq_and_higher_bitrate_win() {
+        let track = track(vec![
+            transcoding("hls", "aac_96k", "sq", false),
+            transcoding("hls", "abr_sq", "sq", false),
+            transcoding("hls", "aac_256k", "lq", false),
+            transcoding("hls", "aac_160k", "sq", false),
+        ]);
+
+        assert_eq!(best_transcoding(&track).unwrap().preset, "aac_160k");
+    }
+
+    #[test]
+    fn previews_are_only_a_last_resort() {
+        let track = track(vec![
+            transcoding("progressive", "mp3_1_0", "sq", true),
+            transcoding("ctr-encrypted-hls", "aac_160k", "sq", false),
+        ]);
+
+        assert_eq!(
+            best_transcoding(&track).unwrap().format.protocol,
+            "ctr-encrypted-hls"
+        );
+        assert_eq!(classify(&track), StreamKind::Drm);
+        assert!(matches!(needs_drm(&track), Err(Error::DrmProtected)));
+    }
+
+    #[test]
+    fn bitrate_parsing_handles_aac_mp3_and_unknown_presets() {
+        assert_eq!(bitrate("aac_160k"), 160);
+        assert_eq!(bitrate("mp3_1_0"), 10);
+        assert_eq!(bitrate("abr_sq"), 0);
+        assert_eq!(bitrate(""), 0);
     }
 }

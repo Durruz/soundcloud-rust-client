@@ -67,6 +67,9 @@ pub struct AudioEngine {
     pending: Option<Receiver<Prepared>>,
     pending_token: u64,
     loading: bool,
+    /// A newly created `Player` is empty until decoding finishes. Distinguish
+    /// that state from a source which has actually reached its end.
+    has_source: bool,
 }
 
 impl AudioEngine {
@@ -84,6 +87,7 @@ impl AudioEngine {
             pending: None,
             pending_token: 0,
             loading: false,
+            has_source: false,
         }
     }
 
@@ -104,6 +108,7 @@ impl AudioEngine {
         }
         self.track_id = None;
         self.seekable = false;
+        self.has_source = false;
         self.shared.duration_ms.store(0, Ordering::SeqCst);
     }
 
@@ -144,8 +149,7 @@ impl AudioEngine {
                 let shared = self.shared.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
                 std::thread::spawn(move || {
-                    let res = hls::download_all(&url, &shared, my_token)
-                        .map(PreparedStream::Hls);
+                    let res = hls::download_all(&url, &shared, my_token).map(PreparedStream::Hls);
                     let _ = tx.send(res);
                 });
                 self.pending = Some(rx);
@@ -163,7 +167,9 @@ impl AudioEngine {
     /// Must be called every frame from the UI thread. Attaches decoded audio
     /// when the background preparation completes; cheap when nothing pending.
     pub fn poll(&mut self) {
-        let Some(rx) = self.pending.take() else { return };
+        let Some(rx) = self.pending.take() else {
+            return;
+        };
         match rx.try_recv() {
             Ok(Ok(PreparedStream::Progressive(bytes))) => {
                 self.loading = false;
@@ -196,8 +202,7 @@ impl AudioEngine {
             Err(TryRecvError::Disconnected) => {
                 self.loading = false;
                 if self.pending_token == self.token {
-                    *self.shared.error.lock().unwrap() =
-                        Some("загрузка потока прервана".into());
+                    *self.shared.error.lock().unwrap() = Some("загрузка потока прервана".into());
                     self.stop_current();
                 }
             }
@@ -221,6 +226,7 @@ impl AudioEngine {
                 }
                 if let Some(p) = self.player.as_ref() {
                     p.append(d);
+                    self.has_source = true;
                     p.play();
                 }
             }
@@ -239,6 +245,7 @@ impl AudioEngine {
                 let src = PcmSource::new(rx, my_token, self.shared.clone());
                 if let Some(p) = self.player.as_ref() {
                     p.append(src);
+                    self.has_source = true;
                     p.play();
                 }
                 self.ffmpeg = Some(child);
@@ -252,7 +259,9 @@ impl AudioEngine {
     }
 
     pub fn toggle_pause(&mut self) -> bool {
-        let Some(p) = self.player.as_ref() else { return false };
+        let Some(p) = self.player.as_ref() else {
+            return false;
+        };
         if p.is_paused() {
             p.play();
             false
@@ -287,7 +296,10 @@ impl AudioEngine {
     }
 
     pub fn position(&self) -> Duration {
-        self.player.as_ref().map(|p| p.get_pos()).unwrap_or_default()
+        self.player
+            .as_ref()
+            .map(|p| p.get_pos())
+            .unwrap_or_default()
     }
 
     pub fn duration(&self) -> Option<Duration> {
@@ -299,13 +311,13 @@ impl AudioEngine {
         }
     }
 
-    /// True when the current source finished on its own (queue empty).
+    /// True only after an attached source finished on its own. An empty player
+    /// is also the initial state while its stream is being downloaded/decoded.
     pub fn finished(&self) -> bool {
-        self.player.as_ref().map(|p| p.empty()).unwrap_or(false)
-    }
-
-    pub fn is_loading(&self) -> bool {
-        self.loading
+        !self.loading
+            && self.pending.is_none()
+            && self.has_source
+            && self.player.as_ref().map(|p| p.empty()).unwrap_or(false)
     }
 
     pub fn take_error(&self) -> Option<String> {
