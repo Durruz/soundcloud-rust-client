@@ -1,0 +1,3 @@
+[workspace]
+members = ["sc-api", "sc"]
+resolver = "2"
