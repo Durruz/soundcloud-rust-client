@@ -205,23 +205,31 @@ pub fn spawn_pcm(
     tx: Sender<Vec<u8>>,
     cancel: Arc<Shared>,
     token: u64,
+    from: Duration,
 ) -> Result<Child, String> {
+    let mut args: Vec<String> = vec![
+        "-hide_banner".into(),
+        "-loglevel".into(),
+        "error".into(),
+        "-nostdin".into(),
+    ];
+    if from > Duration::ZERO {
+        args.push("-ss".into());
+        args.push(format!("{:.3}", from.as_secs_f64()));
+    }
+    args.extend([
+        "-i".into(),
+        hls.playlist.to_string_lossy().to_string(),
+        "-f".into(),
+        "f32le".into(),
+        "-ac".into(),
+        PCM_CHANNELS.to_string(),
+        "-ar".into(),
+        PCM_RATE.to_string(),
+        "-".into(),
+    ]);
     let mut child = Command::new("ffmpeg")
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-nostdin",
-            "-i",
-            hls.playlist.to_str().unwrap_or(""),
-            "-f",
-            "f32le",
-            "-ac",
-            &PCM_CHANNELS.to_string(),
-            "-ar",
-            &PCM_RATE.to_string(),
-            "-",
-        ])
+        .args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .stdin(Stdio::null())
@@ -231,7 +239,8 @@ pub fn spawn_pcm(
         .stdout
         .take()
         .ok_or_else(|| "ffmpeg: no stdout".to_string())?;
-    let dir = hls.dir.clone();
+    // The temp dir is removed by `AudioEngine::stop_current`/`Drop` (not
+    // here) so the playlist stays available for seeking.
     std::thread::spawn(move || {
         use std::io::Read;
         let mut buf = vec![0u8; 32 * 1024];
@@ -249,7 +258,6 @@ pub fn spawn_pcm(
                 Err(_) => break,
             }
         }
-        let _ = fs::remove_dir_all(&dir);
     });
     Ok(child)
 }
@@ -284,6 +292,36 @@ mod tests {
         assert_eq!(segs[0], "https://host/dir/a.ts");
     }
 
+    /// Live test: decoding the downloaded playlist from an offset yields
+    /// roughly the remaining audio (used by HLS seeking).
+    #[test]
+    #[ignore]
+    fn live_seek_offset() {
+        let url = std::env::var("SC_TEST_HLS_URL").expect("SC_TEST_HLS_URL");
+        let shared = Arc::new(Shared::default());
+        shared.token.store(1, Ordering::SeqCst);
+        let local = download_all(&url, &shared, 1).expect("download");
+        let bytes_per_sec = (PCM_RATE as usize) * (PCM_CHANNELS as usize) * 4;
+
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        let _child = spawn_pcm(&local, tx, shared.clone(), 1, Duration::from_secs(60))
+            .expect("spawn ffmpeg at 60s");
+        // read the first 4 s worth of PCM (or until ffmpeg ends)
+        let want = bytes_per_sec * 4;
+        let mut got = 0usize;
+        while got < want {
+            match rx.recv_timeout(Duration::from_secs(30)) {
+                Ok(chunk) => got += chunk.len(),
+                Err(_) => break,
+            }
+        }
+        assert!(
+            got >= want,
+            "expected >= {want} bytes after seeking to 60s, got {got}"
+        );
+        cleanup(&local);
+    }
+
     /// Live test against SoundCloud: needs a real HLS URL as SC_TEST_HLS_URL.
     #[test]
     #[ignore]
@@ -297,4 +335,33 @@ mod tests {
         assert!(files > 3, "expected segments, got {files} files");
         cleanup(&hls);
     }
+}
+
+/// Download an HLS stream (segments first, then ffmpeg) straight into `dest`.
+/// Used by the "download track" button: ffmpeg cannot fetch the CDN playlist
+/// itself here reliably, so we reuse the same local-playlist path as playback.
+pub fn download_to_file(url: &str, dest: &str) -> Result<(), String> {
+    let shared = Arc::new(Shared::default());
+    shared.token.store(1, Ordering::SeqCst);
+    let local = download_all(url, &shared, 1)?;
+    let status = Command::new("ffmpeg")
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-y",
+            "-nostdin",
+            "-i",
+            local.playlist.to_str().unwrap_or(""),
+            "-vn",
+            dest,
+        ])
+        .status();
+    let res = match status {
+        Ok(s) if s.success() => Ok(()),
+        Ok(s) => Err(format!("ffmpeg завершился с кодом {s}")),
+        Err(e) => Err(format!("ffmpeg: {e}")),
+    };
+    cleanup(&local);
+    res
 }

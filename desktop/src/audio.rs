@@ -70,6 +70,12 @@ pub struct AudioEngine {
     /// A newly created `Player` is empty until decoding finishes. Distinguish
     /// that state from a source which has actually reached its end.
     has_source: bool,
+    /// HLS streams are seeked by restarting ffmpeg at the requested position
+    /// on the already-downloaded local playlist, so the engine keeps it for
+    /// the lifetime of the track.
+    local_hls: Option<LocalHls>,
+    /// Offset added to the rodio player clock (non-zero after an HLS seek).
+    base_offset: Duration,
 }
 
 impl AudioEngine {
@@ -88,6 +94,8 @@ impl AudioEngine {
             pending_token: 0,
             loading: false,
             has_source: false,
+            local_hls: None,
+            base_offset: Duration::ZERO,
         }
     }
 
@@ -106,9 +114,13 @@ impl AudioEngine {
         if let Some(p) = self.player.take() {
             p.stop();
         }
+        if let Some(local) = self.local_hls.take() {
+            hls::cleanup(&local);
+        }
         self.track_id = None;
         self.seekable = false;
         self.has_source = false;
+        self.base_offset = Duration::ZERO;
         self.shared.duration_ms.store(0, Ordering::SeqCst);
     }
 
@@ -144,7 +156,9 @@ impl AudioEngine {
                 self.loading = true;
             }
             StreamKind::Hls => {
-                self.seekable = false;
+                // Seeking an HLS stream restarts ffmpeg from the requested
+                // position on the local playlist (see `seek`).
+                self.seekable = true;
                 let url = info.url.clone();
                 let shared = self.shared.clone();
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -238,9 +252,19 @@ impl AudioEngine {
     }
 
     fn attach_hls(&mut self, local: LocalHls) {
+        self.local_hls = Some(local);
+        self.start_hls_decode(Duration::ZERO);
+    }
+
+    /// Spawn ffmpeg on the downloaded local playlist starting at `from` and
+    /// attach its PCM output to the current player.
+    fn start_hls_decode(&mut self, from: Duration) {
+        let Some(local) = self.local_hls.clone() else {
+            return;
+        };
         let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
         let my_token = self.token;
-        match hls::spawn_pcm(&local, tx, self.shared.clone(), my_token) {
+        match hls::spawn_pcm(&local, tx, self.shared.clone(), my_token, from) {
             Ok(child) => {
                 let src = PcmSource::new(rx, my_token, self.shared.clone());
                 if let Some(p) = self.player.as_ref() {
@@ -251,7 +275,6 @@ impl AudioEngine {
                 self.ffmpeg = Some(child);
             }
             Err(e) => {
-                hls::cleanup(&local);
                 *self.shared.error.lock().unwrap() = Some(e);
                 self.stop_current();
             }
@@ -287,7 +310,11 @@ impl AudioEngine {
     }
 
     pub fn seek(&mut self, pos: Duration) {
-        if !self.seekable {
+        if !self.seekable || self.track_id.is_none() {
+            return;
+        }
+        if self.local_hls.is_some() {
+            self.seek_hls(pos);
             return;
         }
         if let Some(p) = self.player.as_ref() {
@@ -295,11 +322,37 @@ impl AudioEngine {
         }
     }
 
+    /// HLS: stop the current ffmpeg/player and restart decoding at `pos`.
+    fn seek_hls(&mut self, pos: Duration) {
+        let Some(sink) = self._sink.as_ref() else {
+            return;
+        };
+        // Tokens are monotonic: bumping it makes the old pump thread exit and
+        // drops any buffered PCM from the previous position.
+        self.token += 1;
+        self.shared.token.store(self.token, Ordering::SeqCst);
+        if let Some(mut child) = self.ffmpeg.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        if let Some(p) = self.player.take() {
+            p.stop();
+        }
+        let player = Player::connect_new(sink.mixer());
+        player.set_volume(self.volume);
+        self.player = Some(player);
+        self.base_offset = pos;
+        self.has_source = false;
+        self.start_hls_decode(pos);
+    }
+
     pub fn position(&self) -> Duration {
-        self.player
+        let pos = self
+            .player
             .as_ref()
             .map(|p| p.get_pos())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        self.base_offset + pos
     }
 
     pub fn duration(&self) -> Option<Duration> {

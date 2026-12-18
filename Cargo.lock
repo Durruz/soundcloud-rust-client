@@ -3699,6 +3699,7 @@ dependencies = [
  "rfd",
  "rodio",
  "sc-api",
+ "serde",
  "serde_json",
  "webbrowser",
 ]

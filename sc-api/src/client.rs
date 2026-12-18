@@ -482,19 +482,22 @@ impl SoundCloudClient {
         }
     }
 
-    /// Tracks of a playlist with full details (batch endpoint).
+    /// Tracks of a playlist with full details (batch endpoint, 50 ids per call).
     pub fn playlist_tracks(&self, id: ResourceId) -> Result<Vec<Track>> {
         let p = self.get_playlist(id)?;
-        self.get_tracks(
-            &p.tracks
-                .clone()
-                .unwrap_or_default()
-                .iter()
-                .map(|t| t.track.id)
-                .collect::<Vec<u64>>(),
-            Some(p.id),
-            p.secret_token.as_deref(),
-        )
+        let ids: Vec<u64> = p
+            .tracks
+            .clone()
+            .unwrap_or_default()
+            .iter()
+            .map(|t| t.track.id)
+            .filter(|i| *i != 0)
+            .collect();
+        let mut out = Vec::with_capacity(ids.len());
+        for chunk in ids.chunks(50) {
+            out.extend(self.get_tracks(chunk, Some(p.id), p.secret_token.as_deref())?);
+        }
+        Ok(out)
     }
 
     // ==================== Search ====================

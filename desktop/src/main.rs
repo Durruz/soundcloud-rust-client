@@ -5,6 +5,7 @@
 
 mod audio;
 mod hls;
+mod settings;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -68,6 +69,20 @@ enum Msg {
     History(Result<Vec<Track>, String>),
     Profile(Result<User, String>),
     Download(Result<String, String>),
+    /// First page of an opened collection (playlist or user tracks).
+    Detail(Result<Page<Track>, String>),
+    /// Next page of an opened collection.
+    DetailMore(Result<Page<Track>, String>),
+}
+
+/// An opened playlist / user track list shown in the central panel.
+#[derive(Clone)]
+struct Collection {
+    title: String,
+    subtitle: String,
+    tracks: Vec<Track>,
+    next: Option<String>,
+    loading: bool,
 }
 
 // ---------- app state ----------
@@ -111,6 +126,9 @@ struct App {
     history: Vec<Track>,
     history_loading: bool,
 
+    // opened playlist/user collection
+    detail: Option<Collection>,
+
     // cover art
     covers: HashMap<String, TextureHandle>,
     covers_pending: Vec<String>,
@@ -120,14 +138,25 @@ struct App {
     download_status: Option<String>,
 
     theme_light: bool,
+    /// "Remember me": persist the OAuth token and restore it on next launch.
+    remember_session: bool,
+    first_frame: bool,
 }
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
+        let saved = settings::Settings::load();
+        let restored = saved.remember_session && !saved.token.is_empty();
+        let client = Arc::new(SoundCloudClient::default());
+        if restored {
+            client.set_token(Some(saved.token.clone()));
+        }
+        let mut engine = AudioEngine::new();
+        engine.set_volume(saved.volume);
         Self {
-            client: Arc::new(SoundCloudClient::default()),
+            client,
             tx,
             rx,
             tab: Tab::Search,
@@ -137,25 +166,44 @@ impl App {
             next_page: None,
             searching: false,
             error: None,
-            audio: AudioEngine::new(),
+            audio: engine,
             queue: Vec::new(),
             queue_pos: 0,
             current: None,
             stream: None,
             loading_stream: false,
-            token: String::new(),
-            logged_in: false,
+            token: if restored { saved.token.clone() } else { String::new() },
+            logged_in: restored,
             login_status: None,
             login_waiting: false,
             me: None,
             history: Vec::new(),
             history_loading: false,
+            detail: None,
             covers: HashMap::new(),
             covers_pending: Vec::new(),
             downloading: false,
             download_status: None,
-            theme_light: false,
+            theme_light: saved.theme_light,
+            remember_session: saved.remember_session,
+            first_frame: true,
         }
+    }
+
+    /// Persist the small bits of state that should survive a restart.
+    fn save_settings(&self) {
+        let remember = self.remember_session;
+        let s = settings::Settings {
+            theme_light: self.theme_light,
+            volume: self.audio.volume(),
+            token: if remember {
+                self.token.clone()
+            } else {
+                String::new()
+            },
+            remember_session: remember,
+        };
+        s.save();
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
@@ -243,6 +291,88 @@ impl App {
                     res: Err(e),
                 },
             },
+        );
+    }
+
+    fn open_playlist(&mut self, ctx: &egui::Context, p: &sc_api::models::Playlist) {
+        let (title, subtitle) = (
+            p.title.clone(),
+            format!(
+                "{} · {} треков",
+                p.user
+                    .as_ref()
+                    .and_then(|u| u.username.clone())
+                    .unwrap_or_default(),
+                p.track_count.unwrap_or(0)
+            ),
+        );
+        self.detail = Some(Collection {
+            title,
+            subtitle,
+            tracks: Vec::new(),
+            next: None,
+            loading: true,
+        });
+        let id = p.id;
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            self.client.clone(),
+            move |c| c.playlist_tracks(ResourceId::Id(id)).map_err(|e| e.to_string()),
+            |res| Msg::Detail(res.map(|tracks| Page { items: tracks, next: None })),
+        );
+    }
+
+    fn open_user(&mut self, ctx: &egui::Context, u: &User) {
+        let username = u.basic.username.clone().unwrap_or_default();
+        if username.is_empty() {
+            return;
+        }
+        let title = format!(
+            "{} (@{})",
+            u.basic.full_name.clone().unwrap_or_else(|| username.clone()),
+            username
+        );
+        self.detail = Some(Collection {
+            title,
+            subtitle: format!(
+                "{} треков · {} подписчиков",
+                u.track_count.unwrap_or(0),
+                u.followers_count.unwrap_or(0)
+            ),
+            tracks: Vec::new(),
+            next: None,
+            loading: true,
+        });
+        let uname = username.clone();
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            self.client.clone(),
+            move |c| {
+                c.user_tracks_page(ResourceId::Url(format!("https://soundcloud.com/{uname}")), Some(50), None)
+                    .map_err(|e| e.to_string())
+            },
+            Msg::Detail,
+        );
+    }
+
+    fn load_more_detail(&mut self, ctx: &egui::Context) {
+        let Some(next) = self.detail.as_ref().and_then(|d| d.next.clone()) else {
+            return;
+        };
+        if self.detail.as_ref().map(|d| d.loading).unwrap_or(true) {
+            return;
+        }
+        if let Some(d) = self.detail.as_mut() {
+            d.loading = true;
+        }
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            self.client.clone(),
+            move |c| c.next_page::<Track>(&next).map_err(|e| e.to_string()),
+            Msg::DetailMore,
         );
     }
 
@@ -373,28 +503,36 @@ impl App {
         self.download_status = Some("Скачивание…".into());
         let dest = path.clone();
         let url = stream.url.clone();
+        let kind = stream.kind;
         spawn_client(
             ctx.clone(),
             self.tx.clone(),
             self.client.clone(),
             move |_| {
                 let dest_str = dest.to_string_lossy().to_string();
-                // ffmpeg handles both progressive files and HLS playlists.
-                let status = std::process::Command::new("ffmpeg")
-                    .args([
-                        "-hide_banner",
-                        "-loglevel",
-                        "error",
-                        "-y",
-                        "-i",
-                        &url,
-                        "-vn",
-                        &dest_str,
-                    ])
-                    .status()
-                    .map_err(|e| format!("ffmpeg: {e}"))?;
-                if !status.success() {
-                    return Err("ffmpeg завершился с ошибкой".into());
+                // HLS: fetch the segments with reqwest first (see hls.rs) and
+                // let ffmpeg decode the local playlist; progressive: ffmpeg
+                // reads the mp3 directly.
+                if kind == StreamKind::Hls {
+                    hls::download_to_file(&url, &dest_str)?;
+                } else {
+                    let status = std::process::Command::new("ffmpeg")
+                        .args([
+                            "-hide_banner",
+                            "-loglevel",
+                            "error",
+                            "-y",
+                            "-nostdin",
+                            "-i",
+                            &url,
+                            "-vn",
+                            &dest_str,
+                        ])
+                        .status()
+                        .map_err(|e| format!("ffmpeg: {e}"))?;
+                    if !status.success() {
+                        return Err("ffmpeg завершился с ошибкой".into());
+                    }
                 }
                 Ok(dest_str)
             },
@@ -444,6 +582,30 @@ impl App {
                     Err(e) => self.error = Some(e),
                 }
             }
+            Msg::Detail(res) => {
+                if let Some(d) = self.detail.as_mut() {
+                    d.loading = false;
+                    match res {
+                        Ok(page) => {
+                            d.tracks = page.items;
+                            d.next = page.next;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+            }
+            Msg::DetailMore(res) => {
+                if let Some(d) = self.detail.as_mut() {
+                    d.loading = false;
+                    match res {
+                        Ok(page) => {
+                            d.tracks.extend(page.items);
+                            d.next = page.next;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+            }
             Msg::Cover { url, bytes } => {
                 self.covers_pending.retain(|u| u != &url);
                 if let Ok(bytes) = bytes {
@@ -459,7 +621,12 @@ impl App {
                         self.token = token;
                         self.client.set_token(Some(self.token.clone()));
                         self.logged_in = true;
-                        self.login_status = Some("Вход выполнен".into());
+                        self.login_status = Some(if self.remember_session {
+                            "Вход выполнен (сессия сохранена)".into()
+                        } else {
+                            "Вход выполнен".into()
+                        });
+                        self.save_settings();
                         self.fetch_profile(ctx);
                         self.fetch_history(ctx);
                     }
@@ -523,6 +690,18 @@ impl eframe::App for App {
         if let Some(err) = self.audio.take_error() {
             self.error = Some(err);
         }
+        if self.first_frame {
+            self.first_frame = false;
+            self.apply_theme(&ctx);
+            if self.logged_in {
+                self.fetch_profile(&ctx);
+                self.fetch_history(&ctx);
+            }
+            if self.audio.volume() < 1.0 {
+                let v = self.audio.volume();
+                self.audio.set_volume(v);
+            }
+        }
         // auto-advance when the current source ended on its own
         if self.audio.current_track().is_some() && self.audio.finished() {
             self.audio.clear_if_finished();
@@ -575,6 +754,7 @@ impl eframe::App for App {
                     {
                         self.theme_light = !self.theme_light;
                         self.apply_theme(&ctx);
+                        self.save_settings();
                     }
                     ui.label(
                         RichText::new(if self.logged_in {
@@ -593,9 +773,15 @@ impl eframe::App for App {
         egui::Panel::left("side")
             .default_size(220.0)
             .show(ui, |ui| self.sidebar(ui, &ctx));
-        egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {
-            Tab::Search => self.search_view(ui, &ctx),
-            Tab::Account => self.account_view(ui, &ctx),
+        egui::CentralPanel::default_margins().show(ui, |ui| {
+            if self.tab == Tab::Search && self.detail.is_some() {
+                self.detail_view(ui, &ctx);
+            } else {
+                match self.tab {
+                    Tab::Search => self.search_view(ui, &ctx),
+                    Tab::Account => self.account_view(ui, &ctx),
+                }
+            }
         });
 
         // repaint while background work or playback is active
@@ -690,6 +876,8 @@ impl App {
         let results = self.results.clone();
         let current_id = self.current.as_ref().map(|c| c.track.id);
         let mut to_play: Option<Track> = None;
+        let mut to_user: Option<User> = None;
+        let mut to_playlist: Option<sc_api::models::Playlist> = None;
         let mut covers_to_request: Vec<String> = Vec::new();
 
         egui::ScrollArea::vertical()
@@ -742,7 +930,7 @@ impl App {
                             }
                         }
                         SearchItem::User(u) => {
-                            ui.horizontal(|ui| {
+                            let resp = ui.horizontal(|ui| {
                                 ui.label(RichText::new("👤").size(20.0));
                                 ui.vertical(|ui| {
                                     ui.label(
@@ -760,9 +948,17 @@ impl App {
                                     );
                                 });
                             });
+                            if resp
+                                .response
+                                .interact(egui::Sense::click())
+                                .on_hover_text("Открыть треки пользователя")
+                                .clicked()
+                            {
+                                to_user = Some(u.clone());
+                            }
                         }
                         SearchItem::Playlist(p) => {
-                            ui.horizontal(|ui| {
+                            let resp = ui.horizontal(|ui| {
                                 ui.label(RichText::new("📃").size(20.0));
                                 ui.vertical(|ui| {
                                     ui.label(RichText::new(p.title.clone()).strong());
@@ -779,6 +975,14 @@ impl App {
                                     );
                                 });
                             });
+                            if resp
+                                .response
+                                .interact(egui::Sense::click())
+                                .on_hover_text("Открыть плейлист")
+                                .clicked()
+                            {
+                                to_playlist = Some(p.clone());
+                            }
                         }
                     }
                 }
@@ -800,6 +1004,14 @@ impl App {
                 self.load_more(ctx);
             }
         }
+        if let Some(u) = to_user {
+            self.open_user(ctx, &u);
+            return;
+        }
+        if let Some(p) = to_playlist {
+            self.open_playlist(ctx, &p);
+            return;
+        }
         if let Some(t) = to_play {
             let queue: Vec<Track> = self
                 .results
@@ -818,6 +1030,103 @@ impl App {
         }
     }
 
+    fn detail_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(d) = self.detail.clone() else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            if ui.button("← Назад").clicked() {
+                self.detail = None;
+            }
+            ui.heading(d.title.clone());
+        });
+        ui.label(RichText::new(d.subtitle.clone()).weak());
+        ui.add_space(6.0);
+        if let Some(e) = &self.error {
+            ui.colored_label(Color32::from_rgb(255, 100, 100), format!("⚠ {e}"));
+        }
+        if d.tracks.is_empty() {
+            if d.loading {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label("Загружаем треки…");
+                });
+            } else {
+                ui.label(RichText::new("Треков нет").weak());
+            }
+            return;
+        }
+
+        let current_id = self.current.as_ref().map(|c| c.track.id);
+        let mut clicked: Option<usize> = None;
+        let mut covers_to_request: Vec<String> = Vec::new();
+        let tracks = d.tracks.clone();
+        egui::ScrollArea::vertical()
+            .max_height(ui.available_height() - 44.0)
+            .show(ui, |ui| {
+                for (idx, t) in tracks.iter().enumerate() {
+                    let current = current_id == Some(t.track.id);
+                    let cover_key = t.track.artwork_url.as_deref().map(cover_url);
+                    let tex = cover_key.as_ref().and_then(|k| self.covers.get(k));
+                    let resp = ui.horizontal(|ui| {
+                        if let Some(tex) = tex {
+                            ui.add(egui::Image::from_texture((tex.id(), Vec2::splat(40.0))));
+                        } else {
+                            if let Some(k) = &cover_key {
+                                if !self.covers_pending.contains(k) {
+                                    covers_to_request.push(k.clone());
+                                }
+                            }
+                            ui.allocate_exact_size(Vec2::splat(40.0), egui::Sense::hover());
+                        }
+                        let artist = t
+                            .user
+                            .as_ref()
+                            .and_then(|u| u.username.clone().or(u.full_name.clone()))
+                            .unwrap_or_default();
+                        let text = format!(
+                            "{}. {}
+{}  ·  {}",
+                            idx + 1,
+                            t.track.title,
+                            artist,
+                            fmt_ms(t.track.duration)
+                        );
+                        ui.add(
+                            egui::Button::new(text)
+                                .fill(if current {
+                                    ui.visuals().selection.bg_fill
+                                } else {
+                                    Color32::TRANSPARENT
+                                })
+                                .min_size(Vec2::new(ui.available_width(), 44.0)),
+                        )
+                        .on_hover_text("Нажмите, чтобы играть")
+                    });
+                    if resp.inner.clicked() {
+                        clicked = Some(idx);
+                    }
+                }
+            });
+        for url in covers_to_request {
+            self.request_cover(ctx, &url);
+        }
+        if d.next.is_some() {
+            ui.add_space(4.0);
+            if ui
+                .button(if d.loading { "Загрузка…" } else { "Загрузить ещё" })
+                .clicked()
+            {
+                self.load_more_detail(ctx);
+            }
+        }
+        if let Some(idx) = clicked {
+            if let Some(t) = tracks.get(idx).cloned() {
+                self.play_track(ctx, t, tracks.clone());
+            }
+        }
+    }
+
     fn account_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         if !self.logged_in {
             ui.heading("Вход в аккаунт SoundCloud");
@@ -826,6 +1135,13 @@ impl App {
                 "Браузер откроется на странице входа SoundCloud. После подтверждения \
                  доступ вернётся сюда — токен подхватится автоматически.",
             );
+            ui.add_space(4.0);
+            if ui
+                .checkbox(&mut self.remember_session, "Запомнить сессию (сохранить токен на диск)")
+                .changed()
+            {
+                self.save_settings();
+            }
             ui.add_space(8.0);
             if ui.button("Войти через браузер").clicked() {
                 self.start_login(ctx);
@@ -845,6 +1161,7 @@ impl App {
                     self.token = tok;
                     self.logged_in = true;
                     self.login_status = Some("Токен принят".into());
+                    self.save_settings();
                     self.fetch_profile(ctx);
                     self.fetch_history(ctx);
                 }
@@ -875,7 +1192,9 @@ impl App {
             self.logged_in = false;
             self.me = None;
             self.history.clear();
+            self.token.clear();
             self.login_status = Some("Вы вышли из аккаунта".into());
+            self.save_settings();
         }
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -993,6 +1312,7 @@ impl App {
                 .changed()
             {
                 self.audio.set_volume(vol);
+                self.save_settings();
             }
             if ui
                 .add_enabled(self.stream.is_some(), egui::Button::new("⬇"))
