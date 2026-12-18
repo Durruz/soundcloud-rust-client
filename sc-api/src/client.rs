@@ -257,32 +257,32 @@ impl SoundCloudClient {
             Some(25),
             None,
         );
-        Ok(self.coll(&format!("/tracks/{t}/comments"), &p)?)
+        self.coll(&format!("/tracks/{t}/comments"), &p)
     }
 
     pub fn track_likers(&self, id: ResourceId) -> Result<Vec<User>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/likers"), &[("limit", "25".into())])?)
+        self.coll(&format!("/tracks/{t}/likers"), &[("limit", "25".into())])
     }
 
     pub fn track_reposters(&self, id: ResourceId) -> Result<Vec<User>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/reposters"), &[("limit", "25".into())])?)
+        self.coll(&format!("/tracks/{t}/reposters"), &[("limit", "25".into())])
     }
 
     pub fn related_tracks(&self, id: ResourceId) -> Result<Vec<Track>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/related"), &[])?)
+        self.coll(&format!("/tracks/{t}/related"), &[])
     }
 
     pub fn track_playlists(&self, id: ResourceId) -> Result<Vec<Playlist>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/playlists_without_albums"), &[])?)
+        self.coll(&format!("/tracks/{t}/playlists_without_albums"), &[])
     }
 
     pub fn track_albums(&self, id: ResourceId) -> Result<Vec<Playlist>> {
         let t = self.track_id_of(id)?;
-        Ok(self.coll(&format!("/tracks/{t}/albums"), &[])?)
+        self.coll(&format!("/tracks/{t}/albums"), &[])
     }
 
     /// Playable stream URL of the best available quality.
@@ -293,7 +293,7 @@ impl SoundCloudClient {
     /// holding the real short-lived signed `playlist.m3u8`.
     pub fn stream_url(&self, id: ResourceId) -> Result<String> {
         let t = self.get_track(id)?;
-        Ok(self.stream_url_for_track(&t)?)
+        self.stream_url_for_track(&t)
     }
 
     /// Tracked stream URL without re-resolving a track we already have.
@@ -404,10 +404,10 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<Track>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(
+        self.coll(
             &format!("/users/{u}/tracks"),
             &self.page(vec![], limit, offset),
-        )?)
+        )
     }
 
     pub fn user_playlists(
@@ -417,10 +417,10 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<Playlist>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(
+        self.coll(
             &format!("/users/{u}/playlists"),
             &self.page(vec![], limit, offset),
-        )?)
+        )
     }
 
     pub fn user_followers(
@@ -430,10 +430,10 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<User>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(
+        self.coll(
             &format!("/users/{u}/followers"),
             &self.page(vec![], limit, offset),
-        )?)
+        )
     }
 
     pub fn user_followings(
@@ -443,10 +443,10 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<User>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(
+        self.coll(
             &format!("/users/{u}/followings"),
             &self.page(vec![], limit, offset),
-        )?)
+        )
     }
 
     pub fn user_reposts(
@@ -456,10 +456,10 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<serde_json::Value>> {
         let u = self.user_id_of(id)?;
-        Ok(self.coll(
+        self.coll(
             &format!("/stream/users/{u}/reposts"),
             &self.page(vec![], limit, offset),
-        )?)
+        )
     }
 
     fn user_id_of(&self, id: ResourceId) -> Result<String> {
@@ -619,14 +619,14 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<Track>> {
         let p = self.page(vec![], limit, offset);
-        Ok(self.coll(&format!("/recent-tracks/{tag}"), &p)?)
+        self.coll(&format!("/recent-tracks/{tag}"), &p)
     }
 
     // ==================== Auth (_me_) ====================
 
     pub fn me(&self) -> Result<User> {
         self.require_auth()?;
-        Ok(self.get_t("/me", &[])?)
+        self.get_t("/me", &[])
     }
 
     pub fn my_history(
@@ -635,7 +635,7 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<serde_json::Value>> {
         self.require_auth()?;
-        Ok(self.coll("/me/play-history/tracks", &self.page(vec![], limit, offset))?)
+        self.coll("/me/play-history/tracks", &self.page(vec![], limit, offset))
     }
 
     pub fn my_stream(
@@ -644,7 +644,7 @@ impl SoundCloudClient {
         offset: Option<usize>,
     ) -> Result<Vec<serde_json::Value>> {
         self.require_auth()?;
-        Ok(self.coll("/stream", &self.page(vec![], limit, offset))?)
+        self.coll("/stream", &self.page(vec![], limit, offset))
     }
 }
 

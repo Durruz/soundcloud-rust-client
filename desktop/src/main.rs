@@ -641,6 +641,65 @@ impl App {
     }
 }
 
+/// Row title for a track: `Title — Artist`.
+fn track_line(t: &Track) -> String {
+    let artist = t
+        .user
+        .as_ref()
+        .and_then(|u| u.username.clone().or(u.full_name.clone()))
+        .unwrap_or_default();
+    if artist.is_empty() {
+        t.track.title.clone()
+    } else {
+        format!("{} — {}", t.track.title, artist)
+    }
+}
+
+/// Cover URL at 500 px (SoundCloud artwork URLs default to a 100 px `-large`).
+fn cover_url(u: &str) -> String {
+    u.replace("-large.", "-t500x500.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn track_line_includes_artist() {
+        let t = Track {
+            track: sc_api::models::BaseTrack {
+                title: "One More Time".into(),
+                ..Default::default()
+            },
+            user: Some(sc_api::models::BasicUser {
+                username: Some("Daft Punk".into()),
+                ..Default::default()
+            }),
+        };
+        assert_eq!(track_line(&t), "One More Time — Daft Punk");
+    }
+
+    #[test]
+    fn track_line_without_artist_is_just_the_title() {
+        let t = Track {
+            track: sc_api::models::BaseTrack {
+                title: "Untitled".into(),
+                ..Default::default()
+            },
+            user: None,
+        };
+        assert_eq!(track_line(&t), "Untitled");
+    }
+
+    #[test]
+    fn cover_url_upgrades_large_to_500() {
+        assert_eq!(
+            cover_url("https://i1.sndcdn.com/artworks-abc-large.jpg"),
+            "https://i1.sndcdn.com/artworks-abc-t500x500.jpg"
+        );
+    }
+}
+
 fn sanitize(s: &str) -> String {
     s.chars()
         .map(|c| {
@@ -799,12 +858,7 @@ impl App {
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (idx, t) in queue.iter().enumerate() {
                 let active = self.current.as_ref().map(|c| c.track.id) == Some(t.track.id);
-                let artist = t
-                    .user
-                    .as_ref()
-                    .and_then(|u| u.username.clone().or(u.full_name.clone()))
-                    .unwrap_or_default();
-                let text = format!("{}. {} — {}", idx + 1, t.track.title, artist);
+                let text = format!("{}. {}", idx + 1, track_line(t));
                 if ui.selectable_label(active, text).clicked() {
                     play_idx = Some(idx);
                 }
@@ -1198,14 +1252,7 @@ impl App {
         let history = self.history.clone();
         egui::ScrollArea::vertical().show(ui, |ui| {
             for t in &history {
-                let artist = t
-                    .user
-                    .as_ref()
-                    .and_then(|u| u.username.clone().or(u.full_name.clone()))
-                    .unwrap_or_default();
-                if ui
-                    .button(format!("▶ {} — {}", t.track.title, artist))
-                    .clicked()
+                if ui.button(format!("▶ {}", track_line(t))).clicked()
                 {
                     to_play = Some(t.clone());
                 }
@@ -1318,10 +1365,6 @@ impl App {
         }
         ui.add_space(4.0);
     }
-}
-
-fn cover_url(u: &str) -> String {
-    u.replace("-large.", "-t500x500.")
 }
 
 fn fmt_ms(ms: i64) -> String {
