@@ -310,7 +310,7 @@ impl AudioEngine {
     }
 
     pub fn seek(&mut self, pos: Duration) {
-        if !self.seekable || self.track_id.is_none() {
+        if !self.seekable || self.track_id.is_none() || self.loading || self.pending.is_some() {
             return;
         }
         if self.local_hls.is_some() {

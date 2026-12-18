@@ -516,23 +516,9 @@ impl App {
                 if kind == StreamKind::Hls {
                     hls::download_to_file(&url, &dest_str)?;
                 } else {
-                    let status = std::process::Command::new("ffmpeg")
-                        .args([
-                            "-hide_banner",
-                            "-loglevel",
-                            "error",
-                            "-y",
-                            "-nostdin",
-                            "-i",
-                            &url,
-                            "-vn",
-                            &dest_str,
-                        ])
-                        .status()
-                        .map_err(|e| format!("ffmpeg: {e}"))?;
-                    if !status.success() {
-                        return Err("ffmpeg завершился с ошибкой".into());
-                    }
+                    // Progressive: a plain mp3 file, fetch it with reqwest.
+                    let bytes = http_get(&url, 120)?;
+                    std::fs::write(&dest_str, &bytes).map_err(|e| e.to_string())?;
                 }
                 Ok(dest_str)
             },
@@ -705,8 +691,10 @@ impl eframe::App for App {
         // auto-advance when the current source ended on its own
         if self.audio.current_track().is_some() && self.audio.finished() {
             self.audio.clear_if_finished();
-            if self.queue.len() > 1 {
-                self.next_track(&ctx);
+            // Stop at the end of the queue; `next_track` (button) wraps around.
+            if self.queue_pos + 1 < self.queue.len() {
+                let next = self.queue_pos + 1;
+                self.play_from_queue(&ctx, next);
             }
         }
 
