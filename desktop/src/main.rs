@@ -344,13 +344,18 @@ impl App {
             next: None,
             loading: true,
         });
-        let uname = username.clone();
+        // Prefer the numeric id (saves a `/resolve` round-trip when the
+        // search result already carries one).
+        let res_id = match u.basic.id {
+            Some(id) => ResourceId::Id(id),
+            None => ResourceId::Url(format!("https://soundcloud.com/{username}")),
+        };
         spawn_client(
             ctx.clone(),
             self.tx.clone(),
             self.client.clone(),
             move |c| {
-                c.user_tracks_page(ResourceId::Url(format!("https://soundcloud.com/{uname}")), Some(50), None)
+                c.user_tracks_page(res_id, Some(50), None)
                     .map_err(|e| e.to_string())
             },
             Msg::Detail,
