@@ -818,7 +818,7 @@ impl App {
             Msg::CommentPosted(res) => match res {
                 Ok(_) => {
                     if let Some(t) = self.comments_for.clone() {
-                        self.load_comments(&ctx, t.track.id);
+                        self.load_comments(ctx, t.track.id);
                     }
                 }
                 Err(e) => self.error = Some(e),
@@ -849,7 +849,7 @@ impl App {
                 c.track_comments(ResourceId::Id(track_id), false)
                     .map_err(|e| e.to_string())
             },
-            |res| Msg::Comments(res),
+            Msg::Comments,
         );
     }
 
@@ -878,7 +878,7 @@ impl App {
             self.tx.clone(),
             client,
             move |c| c.post_comment(ResourceId::Id(id), &text).map_err(|e| e.to_string()),
-            |res| Msg::CommentPosted(res),
+            Msg::CommentPosted,
         );
         self.comment_text.clear();
     }
@@ -1374,7 +1374,7 @@ impl App {
             self.play_track(ctx, t, queue);
         }
         if let Some(t) = to_comments {
-            self.open_comments(&ctx, t);
+            self.open_comments(ctx, t);
         }
     }
 
@@ -1478,7 +1478,7 @@ impl App {
             }
         }
         if let Some(t) = to_comments {
-            self.open_comments(&ctx, t);
+            self.open_comments(ctx, t);
         }
     }
 
@@ -1586,7 +1586,6 @@ impl App {
             ui.add_space(8.0);
             if ui.button("✕ Закрыть").clicked() {
                 self.comments_for = None;
-                return;
             }
         });
         if self.comments_loading {
