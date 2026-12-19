@@ -342,6 +342,22 @@ fn run(
                 println!("unreposted {id}");
             }
         }
+        "commentpost" => {
+            let first = pos.first().map(|s| s.as_str()).unwrap_or("");
+            let text = pos[1..].join(" ");
+            if first.is_empty() || text.is_empty() {
+                eprintln!("usage: sc commentpost <id|url> <text>");
+                return Ok(());
+            }
+            let id = res_id(0)?;
+            let cid = client.post_comment(id, &text)?;
+            println!("comment posted (id {cid})");
+        }
+        "commentdel" => {
+            let id = res_id(0)?;
+            client.delete_comment(id.clone())?;
+            println!("comment {id} deleted");
+        }
         "follow" | "unfollow" => {
             let id = res_id(0)?;
             if cmd == "follow" {
@@ -423,6 +439,8 @@ Usage:
   sc unrepost <id|url> --token <t>
   sc follow <user> --token <t>
   sc unfollow <user> --token <t>
+  sc commentpost <track> <text...> --token <t>
+  sc commentdel <comment-id> --token <t>
   sc id                       # print discovered client_id
 
 Options:

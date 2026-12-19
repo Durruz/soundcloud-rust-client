@@ -268,6 +268,62 @@ impl SoundCloudClient {
         self.write(reqwest::Method::DELETE, &format!("/tracks/{t}/reposting"))
     }
 
+    /// Whether the authenticated user is among the recent likers of a track.
+    /// The likers list is ordered newest-first, so recent likes are covered.
+    pub fn liked_by_me(&self, track: ResourceId) -> Result<bool> {
+        self.require_auth()?;
+        let me_id = self.me()?.basic.id;
+        let likers = self.track_likers(track)?;
+        Ok(match me_id {
+            Some(id) => likers.iter().any(|u| u.basic.id == Some(id)),
+            None => false,
+        })
+    }
+
+    /// Whether the authenticated user reposted the track (see [`Self::liked_by_me`]).
+    pub fn reposted_by_me(&self, track: ResourceId) -> Result<bool> {
+        self.require_auth()?;
+        let me_id = self.me()?.basic.id;
+        let reposters = self.track_reposters(track)?;
+        Ok(match me_id {
+            Some(id) => reposters.iter().any(|u| u.basic.id == Some(id)),
+            None => false,
+        })
+    }
+
+    /// Post a comment on a track; returns the new comment id (0 if unknown).
+    pub fn post_comment(&self, track: ResourceId, text: &str) -> Result<u64> {
+        self.require_auth()?;
+        let t = self.track_id_of(track)?;
+        let cid = self.cid()?;
+        let url = format!("{API}/tracks/{t}/comments");
+        let body = serde_json::to_string(&serde_json::json!({ "comment": text }))?;
+        let resp = self
+            .http
+            .post(&url)
+            .headers(self.headers())
+            .query(&[("client_id", cid)])
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(body)
+            .send()?;
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().unwrap_or_default();
+            return Err(crate::Error::Http {
+                status,
+                url,
+                body: body.chars().take(300).collect(),
+            });
+        }
+        let text = resp.text()?;
+        let v: serde_json::Value = serde_json::from_str(&text)?;
+        Ok(v.get("id").and_then(|i| i.as_u64()).unwrap_or(0))
+    }
+
+    pub fn delete_comment(&self, id: ResourceId) -> Result<()> {
+        self.write(reqwest::Method::DELETE, &format!("/comments/{id}"))
+    }
+
     pub fn follow_user(&self, id: ResourceId) -> Result<()> {
         let u = self.user_id_of(id)?;
         self.write(reqwest::Method::POST, &format!("/users/{u}/following"))

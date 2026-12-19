@@ -32,13 +32,15 @@ itself fetches SoundCloud's CDN unreliably behind proxies.
 - Download the current track via `ffmpeg` (HLS is fetched through `reqwest` first).
 - Account: OAuth login through the browser (PKCE, loopback `http://localhost:17422/callback`),
   manual access-token input, profile, listening history, logout.
-- Like / repost the current track from the player bar (requires login).
+- Like / repost the current track from the player bar (requires login); the
+  current like/repost state is fetched and the buttons toggle it.
 - System tray icon with play/pause, next, previous and quit; global media keys
   (play/pause, next, previous) on Windows; generated window icon.
 - Shuffle and repeat (off / all / one) persisted between sessions.
 - API robustness: 429/503 retries with backoff (honours `Retry-After`), short-lived
   response cache for anonymous requests.
-- CLI write commands: `like`, `unlike`, `repost`, `unrepost`, `follow`, `unfollow`.
+- CLI write commands: `like`, `unlike`, `repost`, `unrepost`, `follow`,
+  `unfollow`, `commentpost`, `commentdel`.
 - Settings persisted to `%APPDATA%/sc-desktop/settings.json` (theme, volume, and the token
   only when "Запомнить сессию" is ticked).
 - Shortcuts: `Space` play/pause, `←`/`→` seek ±5 s.
@@ -60,3 +62,4 @@ desktop/src/   main.rs (UI + app state), audio.rs (rodio engine), hls.rs (segmen
   yet show the current like/repost state.
 - Tray and media keys are implemented for Windows; other platforms get the tray
   menu where the platform allows it, media keys are Windows-only.
+- Comments: posting and deleting via CLI; the GUI still shows comments read-only.

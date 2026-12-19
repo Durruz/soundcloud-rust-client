@@ -81,6 +81,11 @@ enum Msg {
     },
     /// Tray-menu or media-key action: "toggle" | "next" | "prev" | "quit".
     Tray(&'static str),
+    /// Current like/repost state of a track for the logged-in user.
+    LikeState {
+        track_id: u64,
+        res: Result<(bool, bool), String>,
+    },
 }
 
 /// Repeat modes for the play queue.
@@ -188,6 +193,8 @@ struct App {
     downloading: bool,
     download_status: Option<String>,
     action_status: Option<String>,
+    /// track id -> (liked, reposted) for the logged-in user.
+    like_state: HashMap<u64, (bool, bool)>,
 
     theme_light: bool,
     /// "Remember me": persist the OAuth token and restore it on next launch.
@@ -248,6 +255,7 @@ impl App {
             downloading: false,
             download_status: None,
             action_status: None,
+            like_state: HashMap::new(),
             theme_light: saved.theme_light,
             remember_session: saved.remember_session,
             first_frame: true,
@@ -684,6 +692,9 @@ impl App {
                         let id = self.current.as_ref().map(|t| t.track.id).unwrap_or(0);
                         self.audio.play(id, &info, 0);
                         self.stream = Some(info);
+                        if self.logged_in && id != 0 {
+                            self.refresh_like_state(ctx, id);
+                        }
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -763,6 +774,11 @@ impl App {
                     Err(e) => format!("{what}: {e}"),
                 });
             }
+            Msg::LikeState { track_id, res } => {
+                if let Ok((liked, reposted)) = res {
+                    self.like_state.insert(track_id, (liked, reposted));
+                }
+            }
             Msg::Tray(action) => match action {
                 "toggle" => {
                     self.audio.toggle_pause();
@@ -775,6 +791,23 @@ impl App {
                 _ => {}
             },
         }
+    }
+
+    /// Fetch (liked, reposted) state of a track for the logged-in user.
+    fn refresh_like_state(&self, ctx: &egui::Context, track_id: u64) {
+        let client = self.client.clone();
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            client,
+            move |c| {
+                let rid = ResourceId::Id(track_id);
+                let liked = c.liked_by_me(rid.clone()).map_err(|e| e.to_string())?;
+                let reposted = c.reposted_by_me(rid).map_err(|e| e.to_string())?;
+                Ok((liked, reposted))
+            },
+            move |res| Msg::LikeState { track_id, res },
+        );
     }
 
     /// Like or repost the currently playing track in the background.
@@ -791,10 +824,16 @@ impl App {
             client,
             move |c| {
                 let rid = ResourceId::Id(id);
-                let r = if repost {
-                    c.repost_track(rid)
+                let currently = if repost {
+                    c.reposted_by_me(rid.clone()).unwrap_or(false)
                 } else {
-                    c.like_track(rid)
+                    c.liked_by_me(rid.clone()).unwrap_or(false)
+                };
+                let r = match (repost, currently) {
+                    (true, true) => c.unrepost_track(rid),
+                    (true, false) => c.repost_track(rid),
+                    (false, true) => c.unlike_track(rid),
+                    (false, false) => c.like_track(rid),
                 };
                 r.map_err(|e| e.to_string())
             },
@@ -1530,16 +1569,31 @@ impl App {
                 self.audio.set_volume(vol);
                 self.save_settings();
             }
+            let state = self
+                .current
+                .as_ref()
+                .and_then(|t| self.like_state.get(&t.track.id).copied());
+            let (liked, reposted) = state.unwrap_or((false, false));
+            let like_hint = if liked {
+                "Убрать лайк"
+            } else {
+                "Лайкнуть трек (нужен вход)"
+            };
+            let repost_hint = if reposted {
+                "Убрать репост"
+            } else {
+                "Репостнуть трек (нужен вход)"
+            };
             if ui
-                .add_enabled(self.current.is_some(), egui::Button::new("❤"))
-                .on_hover_text("Лайкнуть текущий трек (нужен вход)")
+                .add_enabled(self.current.is_some(), egui::Button::new(if liked { "❤" } else { "♡" }))
+                .on_hover_text(like_hint)
                 .clicked()
             {
                 self.current_track_action(ctx, false);
             }
             if ui
-                .add_enabled(self.current.is_some(), egui::Button::new("⇄"))
-                .on_hover_text("Репостнуть текущий трек (нужен вход)")
+                .add_enabled(self.current.is_some(), egui::Button::new(if reposted { "🔁" } else { "⇄" }))
+                .on_hover_text(repost_hint)
                 .clicked()
             {
                 self.current_track_action(ctx, true);
