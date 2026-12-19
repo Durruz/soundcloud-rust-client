@@ -45,6 +45,7 @@ fn main() {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn run(
     cmd: &str,
     pos: &[String],

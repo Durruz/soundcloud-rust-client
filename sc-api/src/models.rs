@@ -279,6 +279,7 @@ pub struct Playlist {
 /// Resolved resource from `/resolve` — variants by kind.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
+#[allow(clippy::large_enum_variant)]
 pub enum Resource {
     Track(Track),
     User(User),
@@ -289,6 +290,7 @@ pub enum Resource {
 /// Search result item keyed by `kind`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
+#[allow(clippy::large_enum_variant)]
 pub enum SearchItem {
     Track(Track),
     User(User),

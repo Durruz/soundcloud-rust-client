@@ -124,7 +124,7 @@ pub fn download_all(
     let next = Arc::new(AtomicU64::new(0));
     let total = seg_count as u64;
     let err: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
-    let workers = total.min(8).max(1) as usize;
+    let workers = total.clamp(1, 8) as usize;
     let segs = Arc::new(seg_urls);
     let mut handles = Vec::new();
     for _ in 0..workers {

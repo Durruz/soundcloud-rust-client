@@ -28,7 +28,7 @@ pub fn app_icon_rgba() -> (u32, u32, Vec<u8>) {
             // white play triangle centred, slightly right of middle
             let tx = (x as f32 - 11.0) / 12.0; // 0 at left edge of triangle
             let ty = (y as f32 - 9.0) / 14.0;
-            let in_tri = tx >= 0.0 && ty >= 0.0 && ty <= 1.0 && tx <= 1.0 - ty;
+            let in_tri = tx >= 0.0 && (0.0..=1.0).contains(&ty) && tx <= 1.0 - ty;
             let c = if in_tri { white } else { orange };
             let i = ((y * size + x) * 4) as usize;
             rgba[i] = c[0];

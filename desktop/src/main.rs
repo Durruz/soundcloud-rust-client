@@ -55,6 +55,7 @@ fn http_get(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
 
 // ---------- messages from background threads ----------
 
+#[allow(clippy::large_enum_variant)]
 enum Msg {
     Search(Result<Page<SearchItem>, String>),
     SearchMore(Result<Page<SearchItem>, String>),
