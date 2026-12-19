@@ -3,6 +3,8 @@
 //! Layout: top bar (search + login), left sidebar (queue), central content
 //! (search results / account), bottom player bar.
 
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod audio;
 mod hls;
 mod settings;
@@ -94,7 +96,7 @@ enum Msg {
 }
 
 /// Repeat modes for the play queue.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum RepeatMode {
     Off,
     All,
@@ -205,6 +207,8 @@ struct App {
     comments: Vec<serde_json::Value>,
     comments_loading: bool,
     comment_text: String,
+    /// Latest viewport size, persisted on exit.
+    win_size: Option<[u32; 2]>,
 
     theme_light: bool,
     /// "Remember me": persist the OAuth token and restore it on next launch.
@@ -270,6 +274,7 @@ impl App {
             comments: Vec::new(),
             comments_loading: false,
             comment_text: String::new(),
+            win_size: saved.window,
             theme_light: saved.theme_light,
             remember_session: saved.remember_session,
             first_frame: true,
@@ -290,6 +295,7 @@ impl App {
             remember_session: remember,
             shuffle: self.shuffle,
             repeat: self.repeat.as_str().to_string(),
+            window: self.win_size,
         };
         s.save();
     }
@@ -983,6 +989,17 @@ mod tests {
     }
 
     #[test]
+    fn repeat_mode_cycles() {
+        assert_eq!(RepeatMode::Off.next(), RepeatMode::All);
+        assert_eq!(RepeatMode::All.next(), RepeatMode::One);
+        assert_eq!(RepeatMode::One.next(), RepeatMode::Off);
+        assert_eq!(RepeatMode::from_str("all"), RepeatMode::All);
+        assert_eq!(RepeatMode::from_str("one"), RepeatMode::One);
+        assert_eq!(RepeatMode::from_str("nonsense"), RepeatMode::Off);
+        assert_eq!(RepeatMode::All.as_str(), "all");
+    }
+
+    #[test]
     fn cover_url_upgrades_large_to_500() {
         assert_eq!(
             cover_url("https://i1.sndcdn.com/artworks-abc-large.jpg"),
@@ -1025,6 +1042,13 @@ impl eframe::App for App {
         self.audio.poll();
         if let Some(err) = self.audio.take_error() {
             self.error = Some(err);
+        }
+        if let Some(size) = ui.input(|i| i.viewport().inner_rect.map(|r| r.size())) {
+            let w = size.x as u32;
+            let h = size.y as u32;
+            if w > 0 && h > 0 && self.win_size != Some([w, h]) {
+                self.win_size = Some([w, h]);
+            }
         }
         if self.first_frame {
             self.first_frame = false;
@@ -1147,13 +1171,22 @@ impl App {
         }
         let mut play_idx: Option<usize> = None;
         let queue = self.queue.clone();
+        let mut active_resp: Option<egui::Response> = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (idx, t) in queue.iter().enumerate() {
                 let active = self.current.as_ref().map(|c| c.track.id) == Some(t.track.id);
                 let text = format!("{}. {}", idx + 1, track_line(t));
-                if ui.selectable_label(active, text).clicked() {
+                let resp = ui.selectable_label(active, text);
+                if resp.clicked() {
                     play_idx = Some(idx);
                 }
+                if active {
+                    active_resp = Some(resp.clone());
+                }
+            }
+            // keep the playing row visible
+            if let Some(r) = &active_resp {
+                r.scroll_to_me(Some(egui::Align::Center));
             }
         });
         if let Some(idx) = play_idx {
@@ -1823,9 +1856,14 @@ fn fmt_secs(s: u64) -> String {
 
 fn main() -> eframe::Result {
     let (w, h, icon) = tray::app_icon_rgba();
+    let saved = settings::Settings::load();
+    let initial = match saved.window {
+        Some([vw, vh]) if vw >= 400 && vh >= 300 => [vw as f32, vh as f32],
+        _ => [1180.0, 760.0],
+    };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1180.0, 760.0])
+            .with_inner_size(initial)
             .with_min_inner_size([860.0, 560.0])
             .with_title("Mecode SoundCloud")
             .with_icon(egui::IconData {

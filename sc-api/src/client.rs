@@ -905,3 +905,21 @@ fn scrape_client_id() -> Result<String> {
     }
     Err(crate::Error::ClientId)
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_cache_roundtrip() {
+        let c = SoundCloudClient::new(Some("cid".into()));
+        let key = "https://api.example/x?a=1";
+        assert!(c.cache_get(key).is_none());
+        c.cache_set(key, &serde_json::json!({"a": 1}));
+        let v = c.cache_get(key).unwrap();
+        assert_eq!(v, serde_json::json!({"a": 1}));
+        c.clear_cache();
+        assert!(c.cache_get(key).is_none());
+    }
+}

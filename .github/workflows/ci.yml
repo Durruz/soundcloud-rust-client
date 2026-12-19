@@ -48,3 +48,25 @@ jobs:
           path: |
             target/release/sc.exe
             target/release/sc-desktop.exe
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    name: Release (Windows portable)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build release
+        run: cargo build --release -p sc -p sc-desktop
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/sc.exe dist/
+          Copy-Item target/release/sc-desktop.exe dist/
+          Copy-Item README.md dist/
+          Compress-Archive -Path dist/* -DestinationPath sc-portable-windows.zip
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${{ github.ref_name }}" sc-portable-windows.zip --generate-notes --title "${{ github.ref_name }}"

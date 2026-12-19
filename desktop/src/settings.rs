@@ -22,6 +22,9 @@ pub struct Settings {
     /// "off" | "all" | "one"
     #[serde(default)]
     pub repeat: String,
+    /// Last window size [w, h], restored on next launch.
+    #[serde(default)]
+    pub window: Option<[u32; 2]>,
 }
 
 fn default_volume() -> f32 {
@@ -37,6 +40,7 @@ impl Default for Settings {
             remember_session: false,
             shuffle: false,
             repeat: String::new(),
+            window: None,
         }
     }
 }
@@ -87,6 +91,7 @@ mod tests {
             remember_session: true,
             shuffle: true,
             repeat: "all".into(),
+            window: Some([1024, 640]),
         };
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
