@@ -774,6 +774,11 @@ impl SoundCloudClient {
         Ok(Page { items, next })
     }
 
+    /// Personalized feed: the default track stream (empty-query search).
+    pub fn feed_page(&self, limit: Option<usize>) -> Result<Page<SearchItem>> {
+        self.search_page("", Some("tracks"), limit, None)
+    }
+
     /// User's tracks with pagination.
     pub fn user_tracks_page(
         &self,

@@ -22,7 +22,8 @@ itself fetches SoundCloud's CDN unreliably behind proxies.
 
 ## Features
 
-- Search (all / tracks / users / playlists) with "load more" pagination.
+- Search (all / tracks / users / playlists) with "load more" pagination, plus a
+  personalized feed ("🔥 Лента" button, `sc feed` in the CLI).
 - Open a playlist or a user's tracks (paginated), play any row with the whole list
   as the queue.
 - Player: play/pause, prev/next, stop, seek (progressive from memory, HLS by restarting
@@ -62,4 +63,5 @@ desktop/src/   main.rs (UI + app state), audio.rs (rodio engine), hls.rs (segmen
   yet show the current like/repost state.
 - Tray and media keys are implemented for Windows; other platforms get the tray
   menu where the platform allows it, media keys are Windows-only.
-- Comments: posting and deleting via CLI; the GUI still shows comments read-only.
+- Comments: view and post from the GUI (💬 button on any track row); posting and
+  deleting also via CLI (`commentpost`, `commentdel`).

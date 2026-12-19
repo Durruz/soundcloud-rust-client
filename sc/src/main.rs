@@ -96,6 +96,18 @@ fn run(
                 }
             }
         }
+        "feed" => {
+            let n = limit.unwrap_or(25);
+            let page = client.feed_page(Some(n))?;
+            for it in &page.items {
+                if let SearchItem::Track(t) = it {
+                    print_track_line(t, "TRACK");
+                }
+            }
+            if page.next.is_some() {
+                println!("(more available — use 'search' for specifics)");
+            }
+        }
         "tag" => {
             let tag = pos.first().ok_or(sc_api::Error::Unresolvable)?;
             for t in client.tag_tracks(tag, limit, None)? {
@@ -421,6 +433,7 @@ fn print_help() {
 
 Usage:
   sc search <query> [--kind tracks|users|playlists|albums] [-n 25] [--json]
+  sc feed [-n 25]            # personalized feed (default track stream)
   sc tag <tag> [-n 25]
   sc track <id|url|user/title> [--json]
   sc comments <id|url> [--threaded]

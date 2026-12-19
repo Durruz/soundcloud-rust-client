@@ -87,6 +87,10 @@ enum Msg {
         track_id: u64,
         res: Result<(bool, bool), String>,
     },
+    /// Comments loaded for the open comment panel.
+    Comments(Result<Vec<serde_json::Value>, String>),
+    /// Result of posting a comment.
+    CommentPosted(Result<u64, String>),
 }
 
 /// Repeat modes for the play queue.
@@ -196,6 +200,11 @@ struct App {
     action_status: Option<String>,
     /// track id -> (liked, reposted) for the logged-in user.
     like_state: HashMap<u64, (bool, bool)>,
+    /// Track whose comment panel is open.
+    comments_for: Option<Track>,
+    comments: Vec<serde_json::Value>,
+    comments_loading: bool,
+    comment_text: String,
 
     theme_light: bool,
     /// "Remember me": persist the OAuth token and restore it on next launch.
@@ -257,6 +266,10 @@ impl App {
             download_status: None,
             action_status: None,
             like_state: HashMap::new(),
+            comments_for: None,
+            comments: Vec::new(),
+            comments_loading: false,
+            comment_text: String::new(),
             theme_light: saved.theme_light,
             remember_session: saved.remember_session,
             first_frame: true,
@@ -313,6 +326,21 @@ impl App {
                 c.search_page(&q, kind.as_deref(), Some(30), None)
                     .map_err(|e| e.to_string())
             },
+            Msg::Search,
+        );
+    }
+
+    /// Load the personalized feed into the results list.
+    fn start_feed(&mut self, ctx: &egui::Context) {
+        self.searching = true;
+        self.error = None;
+        self.results.clear();
+        self.next_page = None;
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            self.client.clone(),
+            |c| c.feed_page(Some(30)).map_err(|e| e.to_string()),
             Msg::Search,
         );
     }
@@ -780,6 +808,21 @@ impl App {
                     self.like_state.insert(track_id, (liked, reposted));
                 }
             }
+            Msg::Comments(res) => {
+                self.comments_loading = false;
+                match res {
+                    Ok(v) => self.comments = v,
+                    Err(e) => self.error = Some(e),
+                }
+            }
+            Msg::CommentPosted(res) => match res {
+                Ok(_) => {
+                    if let Some(t) = self.comments_for.clone() {
+                        self.load_comments(&ctx, t.track.id);
+                    }
+                }
+                Err(e) => self.error = Some(e),
+            },
             Msg::Tray(action) => match action {
                 "toggle" => {
                     self.audio.toggle_pause();
@@ -792,6 +835,52 @@ impl App {
                 _ => {}
             },
         }
+    }
+
+    /// Load comments for a track into the comment panel state.
+    fn load_comments(&mut self, ctx: &egui::Context, track_id: u64) {
+        self.comments_loading = true;
+        let client = self.client.clone();
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            client,
+            move |c| {
+                c.track_comments(ResourceId::Id(track_id), false)
+                    .map_err(|e| e.to_string())
+            },
+            |res| Msg::Comments(res),
+        );
+    }
+
+    /// Open the comment panel for a track and load its comments.
+    fn open_comments(&mut self, ctx: &egui::Context, track: Track) {
+        let id = track.track.id;
+        self.comments_for = Some(track);
+        self.comments.clear();
+        self.comment_text.clear();
+        self.load_comments(ctx, id);
+    }
+
+    /// Post the typed comment for the open panel, then refresh.
+    fn post_comment_now(&mut self, ctx: &egui::Context) {
+        let Some(t) = self.comments_for.as_ref() else {
+            return;
+        };
+        let id = t.track.id;
+        let text = self.comment_text.trim().to_string();
+        if text.is_empty() {
+            return;
+        }
+        let client = self.client.clone();
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            client,
+            move |c| c.post_comment(ResourceId::Id(id), &text).map_err(|e| e.to_string()),
+            |res| Msg::CommentPosted(res),
+        );
+        self.comment_text.clear();
     }
 
     /// Fetch (liked, reposted) state of a track for the logged-in user.
@@ -1021,6 +1110,9 @@ impl eframe::App for App {
             .default_size(220.0)
             .show(ui, |ui| self.sidebar(ui, &ctx));
         egui::CentralPanel::default_margins().show(ui, |ui| {
+            if self.comments_for.is_some() {
+                self.comments_panel(ui, &ctx);
+            }
             if self.tab == Tab::Search && self.detail.is_some() {
                 self.detail_view(ui, &ctx);
             } else {
@@ -1083,6 +1175,13 @@ impl App {
             if ui.button("Найти").clicked() {
                 self.start_search(ctx);
             }
+            if ui
+                .button("🔥 Лента")
+                .on_hover_text("Персональная лента треков")
+                .clicked()
+            {
+                self.start_feed(ctx);
+            }
             ui.separator();
             for (val, label) in [
                 ("", "всё"),
@@ -1120,6 +1219,7 @@ impl App {
         let mut to_play: Option<Track> = None;
         let mut to_user: Option<User> = None;
         let mut to_playlist: Option<sc_api::models::Playlist> = None;
+        let mut to_comments: Option<Track> = None;
         let mut covers_to_request: Vec<String> = Vec::new();
 
         egui::ScrollArea::vertical()
@@ -1169,6 +1269,9 @@ impl App {
                             });
                             if resp.inner.clicked() {
                                 to_play = Some((*t).clone());
+                            }
+                            if ui.button("💬").on_hover_text("Комментарии").clicked() {
+                                to_comments = Some((*t).clone());
                             }
                         }
                         SearchItem::User(u) => {
@@ -1270,6 +1373,9 @@ impl App {
             };
             self.play_track(ctx, t, queue);
         }
+        if let Some(t) = to_comments {
+            self.open_comments(&ctx, t);
+        }
     }
 
     fn detail_view(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -1301,6 +1407,7 @@ impl App {
 
         let current_id = self.current.as_ref().map(|c| c.track.id);
         let mut clicked: Option<usize> = None;
+        let mut to_comments: Option<Track> = None;
         let mut covers_to_request: Vec<String> = Vec::new();
         let tracks = d.tracks.clone();
         egui::ScrollArea::vertical()
@@ -1348,6 +1455,9 @@ impl App {
                     if resp.inner.clicked() {
                         clicked = Some(idx);
                     }
+                    if ui.button("💬").on_hover_text("Комментарии").clicked() {
+                        to_comments = Some(t.clone());
+                    }
                 }
             });
         for url in covers_to_request {
@@ -1366,6 +1476,9 @@ impl App {
             if let Some(t) = tracks.get(idx).cloned() {
                 self.play_track(ctx, t, tracks.clone());
             }
+        }
+        if let Some(t) = to_comments {
+            self.open_comments(&ctx, t);
         }
     }
 
@@ -1461,6 +1574,58 @@ impl App {
         if let Some(t) = to_play {
             self.play_track(ctx, t.clone(), vec![t]);
         }
+    }
+
+    /// Comment panel shown above the main content when a track is open.
+    fn comments_panel(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let Some(t) = self.comments_for.clone() else {
+            return;
+        };
+        ui.horizontal(|ui| {
+            ui.heading(RichText::new(format!("💬 {}", track_line(&t))).strong());
+            ui.add_space(8.0);
+            if ui.button("✕ Закрыть").clicked() {
+                self.comments_for = None;
+                return;
+            }
+        });
+        if self.comments_loading {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Загружаем комментарии…");
+            });
+        }
+        egui::ScrollArea::vertical()
+            .max_height(200.0)
+            .show(ui, |ui| {
+                for c in &self.comments {
+                    let user = c
+                        .get("user")
+                        .and_then(|u| u.get("username"))
+                        .and_then(|u| u.as_str())
+                        .unwrap_or("?");
+                    let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
+                    ui.label(RichText::new(format!("@{user}")).strong());
+                    ui.label(body);
+                    ui.separator();
+                }
+                if !self.comments_loading && self.comments.is_empty() {
+                    ui.label(RichText::new("Комментариев нет.").weak());
+                }
+            });
+        ui.horizontal(|ui| {
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut self.comment_text)
+                    .hint_text("Написать комментарий…")
+                    .desired_width(420.0),
+            );
+            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if enter || ui.button("Отправить").clicked() {
+                self.post_comment_now(ctx);
+            }
+        });
+        ui.add_space(4.0);
+        ui.separator();
     }
 
     fn player_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
