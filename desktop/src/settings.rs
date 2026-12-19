@@ -17,6 +17,11 @@ pub struct Settings {
     pub token: String,
     #[serde(default)]
     pub remember_session: bool,
+    #[serde(default)]
+    pub shuffle: bool,
+    /// "off" | "all" | "one"
+    #[serde(default)]
+    pub repeat: String,
 }
 
 fn default_volume() -> f32 {
@@ -30,6 +35,8 @@ impl Default for Settings {
             volume: default_volume(),
             token: String::new(),
             remember_session: false,
+            shuffle: false,
+            repeat: String::new(),
         }
     }
 }
@@ -78,6 +85,8 @@ mod tests {
             volume: 0.5,
             token: "abc".into(),
             remember_session: true,
+            shuffle: true,
+            repeat: "all".into(),
         };
         let text = serde_json::to_string(&s).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
@@ -91,5 +100,7 @@ mod tests {
         let back: Settings = serde_json::from_str("{}").unwrap();
         assert_eq!(back.volume, 0.8);
         assert!(!back.theme_light);
+        assert_eq!(back.repeat, "");
+        assert!(!back.shuffle);
     }
 }

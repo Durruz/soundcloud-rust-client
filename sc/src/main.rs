@@ -322,6 +322,36 @@ fn run(
         "id" => {
             println!("{}", SoundCloudClient::resolve_client_id()?);
         }
+        "like" | "unlike" => {
+            let id = res_id(0)?;
+            if cmd == "like" {
+                client.like_track(id.clone())?;
+                println!("liked {id}");
+            } else {
+                client.unlike_track(id.clone())?;
+                println!("unliked {id}");
+            }
+        }
+        "repost" | "unrepost" => {
+            let id = res_id(0)?;
+            if cmd == "repost" {
+                client.repost_track(id.clone())?;
+                println!("reposted {id}");
+            } else {
+                client.unrepost_track(id.clone())?;
+                println!("unreposted {id}");
+            }
+        }
+        "follow" | "unfollow" => {
+            let id = res_id(0)?;
+            if cmd == "follow" {
+                client.follow_user(id.clone())?;
+                println!("followed {id}");
+            } else {
+                client.unfollow_user(id.clone())?;
+                println!("unfollowed {id}");
+            }
+        }
         other => {
             eprintln!("unknown command: {other}");
             print_help();
@@ -387,6 +417,12 @@ Usage:
   sc searchpage <q>           # test pagination
   sc download <id|url> [-o out.m4a]   # ffmpeg -> m4a
   sc me --token <oauth>
+  sc like <id|url> --token <t>     # like a track
+  sc unlike <id|url> --token <t>
+  sc repost <id|url> --token <t>
+  sc unrepost <id|url> --token <t>
+  sc follow <user> --token <t>
+  sc unfollow <user> --token <t>
   sc id                       # print discovered client_id
 
 Options:

@@ -24,6 +24,8 @@ pub struct SoundCloudClient {
     token: Arc<Mutex<Option<String>>>,
     /// Track cache keyed by numeric id — avoids re-fetching on every click.
     tracks: Arc<Mutex<HashMap<u64, Track>>>,
+    /// Short-lived response cache for anonymous GETs (rate-limit relief).
+    cache: Arc<Mutex<HashMap<String, (serde_json::Value, std::time::Instant)>>>,
 }
 
 impl Default for SoundCloudClient {
@@ -43,6 +45,7 @@ impl SoundCloudClient {
             client_id: client_id.unwrap_or_default(),
             token: Arc::new(Mutex::new(None)),
             tracks: Arc::new(Mutex::new(HashMap::new())),
+            cache: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -100,7 +103,50 @@ impl SoundCloudClient {
         }
     }
 
-    /// Raw GET against the internal API.
+    /// Cache lifetime for anonymous GET responses.
+    const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(300);
+    /// Hard cap on cached entries; oldest are evicted lazily.
+    const CACHE_MAX: usize = 500;
+
+    fn cache_get(&self, key: &str) -> Option<serde_json::Value> {
+        let g = self.cache.lock().ok()?;
+        let (v, t) = g.get(key)?;
+        if t.elapsed() < Self::CACHE_TTL {
+            Some(v.clone())
+        } else {
+            None
+        }
+    }
+
+    fn cache_set(&self, key: &str, v: &serde_json::Value) {
+        if let Ok(mut g) = self.cache.lock() {
+            if g.len() >= Self::CACHE_MAX {
+                let expired: Vec<String> = g
+                    .iter()
+                    .filter(|(_, (_, t))| t.elapsed() >= Self::CACHE_TTL)
+                    .map(|(k, _)| k.clone())
+                    .collect();
+                for k in expired {
+                    g.remove(&k);
+                }
+                if g.len() >= Self::CACHE_MAX {
+                    return;
+                }
+            }
+            g.insert(key.to_string(), (v.clone(), std::time::Instant::now()));
+        }
+    }
+
+    /// Drop all cached GET responses (call after login/logout state changes).
+    pub fn clear_cache(&self) {
+        if let Ok(mut g) = self.cache.lock() {
+            g.clear();
+        }
+    }
+
+    /// Raw GET against the internal API. Anonymous results are cached for
+    /// [`Self::CACHE_TTL`]; `429`/`503` responses are retried with backoff
+    /// (honouring `Retry-After` when present).
     pub fn get(&self, path: &str, params: &[(&str, String)]) -> Result<serde_json::Value> {
         let cid = self.cid()?;
         let mut p: Vec<(String, String)> = params
@@ -109,12 +155,39 @@ impl SoundCloudClient {
             .collect();
         p.push(("client_id".to_string(), cid));
         let url = format!("{API}{path}");
-        let resp = self
-            .http
-            .get(&url)
-            .headers(self.headers())
-            .query(&p)
-            .send()?;
+        let anonymous = !self.is_authenticated();
+        let cache_key = format!(
+            "{url}?{}",
+            p.iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect::<Vec<_>>()
+                .join("&")
+        );
+        if anonymous {
+            if let Some(v) = self.cache_get(&cache_key) {
+                return Ok(v);
+            }
+        }
+        let send = |http: &reqwest::blocking::Client| -> reqwest::Result<reqwest::blocking::Response> {
+            http.get(&url).headers(self.headers()).query(&p).send()
+        };
+        let mut resp = send(&self.http)?;
+        for attempt in 0..3u32 {
+            let code = resp.status().as_u16();
+            if code != 429 && code != 503 {
+                break;
+            }
+            let wait = resp
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(1 + attempt as u64 * 2)
+                .min(15);
+            drop(resp);
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            resp = send(&self.http)?;
+        }
         let status = resp.status();
         let body = resp.text()?;
         if !status.is_success() {
@@ -124,7 +197,85 @@ impl SoundCloudClient {
                 body: body.chars().take(300).collect(),
             });
         }
-        Ok(serde_json::from_str(&body)?)
+        let json: serde_json::Value = serde_json::from_str(&body)?;
+        if anonymous {
+            self.cache_set(&cache_key, &json);
+        }
+        Ok(json)
+    }
+
+    /// Authenticated non-GET request (likes, reposts, follows, …).
+    fn write(&self, method: reqwest::Method, path: &str) -> Result<()> {
+        self.require_auth()?;
+        let cid = self.cid()?;
+        let url = format!("{API}{path}");
+        let mut resp = self
+            .http
+            .request(method.clone(), &url)
+            .headers(self.headers())
+            .query(&[("client_id", cid.clone())])
+            .send()?;
+        for attempt in 0..3u32 {
+            let code = resp.status().as_u16();
+            if code != 429 && code != 503 {
+                break;
+            }
+            let wait = resp
+                .headers()
+                .get("Retry-After")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .unwrap_or(1 + attempt as u64 * 2)
+                .min(15);
+            drop(resp);
+            std::thread::sleep(std::time::Duration::from_secs(wait));
+            resp = self
+                .http
+                .request(method.clone(), &url)
+                .headers(self.headers())
+                .query(&[("client_id", cid.clone())])
+                .send()?;
+        }
+        if !resp.status().is_success() {
+            let status = resp.status().as_u16();
+            let body = resp.text().unwrap_or_default();
+            return Err(crate::Error::Http {
+                status,
+                url,
+                body: body.chars().take(300).collect(),
+            });
+        }
+        Ok(())
+    }
+
+    pub fn like_track(&self, id: ResourceId) -> Result<()> {
+        let t = self.track_id_of(id)?;
+        self.write(reqwest::Method::POST, &format!("/tracks/{t}/liking"))
+    }
+
+    pub fn unlike_track(&self, id: ResourceId) -> Result<()> {
+        let t = self.track_id_of(id)?;
+        self.write(reqwest::Method::DELETE, &format!("/tracks/{t}/liking"))
+    }
+
+    pub fn repost_track(&self, id: ResourceId) -> Result<()> {
+        let t = self.track_id_of(id)?;
+        self.write(reqwest::Method::POST, &format!("/tracks/{t}/reposting"))
+    }
+
+    pub fn unrepost_track(&self, id: ResourceId) -> Result<()> {
+        let t = self.track_id_of(id)?;
+        self.write(reqwest::Method::DELETE, &format!("/tracks/{t}/reposting"))
+    }
+
+    pub fn follow_user(&self, id: ResourceId) -> Result<()> {
+        let u = self.user_id_of(id)?;
+        self.write(reqwest::Method::POST, &format!("/users/{u}/following"))
+    }
+
+    pub fn unfollow_user(&self, id: ResourceId) -> Result<()> {
+        let u = self.user_id_of(id)?;
+        self.write(reqwest::Method::DELETE, &format!("/users/{u}/following"))
     }
 
     fn get_t<T: serde::de::DeserializeOwned>(

@@ -6,6 +6,7 @@
 mod audio;
 mod hls;
 mod settings;
+mod tray;
 
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -73,6 +74,52 @@ enum Msg {
     Detail(Result<Page<Track>, String>),
     /// Next page of an opened collection.
     DetailMore(Result<Page<Track>, String>),
+    /// Result of a like/repost action on a track.
+    Action {
+        what: &'static str,
+        res: Result<(), String>,
+    },
+    /// Tray-menu or media-key action: "toggle" | "next" | "prev" | "quit".
+    Tray(&'static str),
+}
+
+/// Repeat modes for the play queue.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RepeatMode {
+    Off,
+    All,
+    One,
+}
+
+impl RepeatMode {
+    fn from_str(s: &str) -> Self {
+        match s {
+            "all" => RepeatMode::All,
+            "one" => RepeatMode::One,
+            _ => RepeatMode::Off,
+        }
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            RepeatMode::Off => "off",
+            RepeatMode::All => "all",
+            RepeatMode::One => "one",
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            RepeatMode::Off => RepeatMode::All,
+            RepeatMode::All => RepeatMode::One,
+            RepeatMode::One => RepeatMode::Off,
+        }
+    }
+    fn label(self) -> &'static str {
+        match self {
+            RepeatMode::Off => "🔁",
+            RepeatMode::All => "🔁✓",
+            RepeatMode::One => "🔂",
+        }
+    }
 }
 
 /// An opened playlist / user track list shown in the central panel.
@@ -111,6 +158,10 @@ struct App {
     audio: AudioEngine,
     queue: Vec<Track>,
     queue_pos: usize,
+    shuffle: bool,
+    repeat: RepeatMode,
+    /// xorshift state for shuffle picks (no extra dependency needed).
+    rng: u64,
     current: Option<Track>,
     stream: Option<StreamInfo>,
     loading_stream: bool,
@@ -136,6 +187,7 @@ struct App {
     // downloads
     downloading: bool,
     download_status: Option<String>,
+    action_status: Option<String>,
 
     theme_light: bool,
     /// "Remember me": persist the OAuth token and restore it on next launch.
@@ -145,9 +197,16 @@ struct App {
 
 impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x9E37_79B9_7F4A_7C15)
+            | 1;
         install_image_loaders(&cc.egui_ctx);
         let (tx, rx) = mpsc::channel();
         let saved = settings::Settings::load();
+        let shuffle = saved.shuffle;
+        let repeat = RepeatMode::from_str(&saved.repeat);
         let restored = saved.remember_session && !saved.token.is_empty();
         let client = Arc::new(SoundCloudClient::default());
         if restored {
@@ -155,6 +214,7 @@ impl App {
         }
         let mut engine = AudioEngine::new();
         engine.set_volume(saved.volume);
+        tray::spawn(tx.clone());
         Self {
             client,
             tx,
@@ -169,6 +229,9 @@ impl App {
             audio: engine,
             queue: Vec::new(),
             queue_pos: 0,
+            shuffle,
+            repeat,
+            rng: seed,
             current: None,
             stream: None,
             loading_stream: false,
@@ -184,6 +247,7 @@ impl App {
             covers_pending: Vec::new(),
             downloading: false,
             download_status: None,
+            action_status: None,
             theme_light: saved.theme_light,
             remember_session: saved.remember_session,
             first_frame: true,
@@ -202,6 +266,8 @@ impl App {
                 String::new()
             },
             remember_session: remember,
+            shuffle: self.shuffle,
+            repeat: self.repeat.as_str().to_string(),
         };
         s.save();
     }
@@ -388,19 +454,68 @@ impl App {
         }
     }
 
-    fn next_track(&mut self, ctx: &egui::Context) {
-        if self.queue.is_empty() {
-            return;
+    fn rand_index(&mut self, modulo: usize) -> usize {
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        (x % modulo as u64) as usize
+    }
+
+    /// Random queue index different from `avoid` (queue must be non-empty).
+    fn random_other(&mut self, avoid: usize) -> usize {
+        if self.queue.len() <= 1 {
+            return 0;
         }
-        let next = (self.queue_pos + 1) % self.queue.len();
-        self.play_from_queue(ctx, next);
+        loop {
+            let i = self.rand_index(self.queue.len());
+            if i != avoid {
+                return i;
+            }
+        }
+    }
+
+    /// Index to play next, or `None` when the queue should stop.
+    fn pick_next(&mut self, auto: bool) -> Option<usize> {
+        if self.queue.is_empty() {
+            return None;
+        }
+        if auto && self.repeat == RepeatMode::One {
+            return Some(self.queue_pos.min(self.queue.len() - 1));
+        }
+        if self.shuffle {
+            if !auto || self.repeat == RepeatMode::All {
+                return Some(self.random_other(self.queue_pos));
+            }
+            return if self.queue_pos + 1 < self.queue.len() {
+                Some(self.random_other(self.queue_pos))
+            } else {
+                None
+            };
+        }
+        if self.queue_pos + 1 < self.queue.len() {
+            Some(self.queue_pos + 1)
+        } else if !auto || self.repeat == RepeatMode::All {
+            Some(0)
+        } else {
+            None
+        }
+    }
+
+    fn next_track(&mut self, ctx: &egui::Context) {
+        if let Some(i) = self.pick_next(false) {
+            self.play_from_queue(ctx, i);
+        }
     }
 
     fn prev_track(&mut self, ctx: &egui::Context) {
         if self.queue.is_empty() {
             return;
         }
-        let prev = if self.queue_pos == 0 {
+        let prev = if self.shuffle {
+            self.random_other(self.queue_pos)
+        } else if self.queue_pos == 0 {
             self.queue.len() - 1
         } else {
             self.queue_pos - 1
@@ -642,7 +757,49 @@ impl App {
                     Err(e) => format!("Ошибка скачивания: {e}"),
                 });
             }
+            Msg::Action { what, res } => {
+                self.action_status = Some(match res {
+                    Ok(()) => format!("{what}: выполнено"),
+                    Err(e) => format!("{what}: {e}"),
+                });
+            }
+            Msg::Tray(action) => match action {
+                "toggle" => {
+                    self.audio.toggle_pause();
+                }
+                "next" => self.next_track(ctx),
+                "prev" => self.prev_track(ctx),
+                "quit" => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                _ => {}
+            },
         }
+    }
+
+    /// Like or repost the currently playing track in the background.
+    fn current_track_action(&self, ctx: &egui::Context, repost: bool) {
+        let Some(t) = self.current.as_ref() else {
+            return;
+        };
+        let id = t.track.id;
+        let client = self.client.clone();
+        let what = if repost { "Репост" } else { "Лайк" };
+        spawn_client(
+            ctx.clone(),
+            self.tx.clone(),
+            client,
+            move |c| {
+                let rid = ResourceId::Id(id);
+                let r = if repost {
+                    c.repost_track(rid)
+                } else {
+                    c.like_track(rid)
+                };
+                r.map_err(|e| e.to_string())
+            },
+            move |res| Msg::Action { what, res },
+        );
     }
 }
 
@@ -755,9 +912,7 @@ impl eframe::App for App {
         // auto-advance when the current source ended on its own
         if self.audio.current_track().is_some() && self.audio.finished() {
             self.audio.clear_if_finished();
-            // Stop at the end of the queue; `next_track` (button) wraps around.
-            if self.queue_pos + 1 < self.queue.len() {
-                let next = self.queue_pos + 1;
+            if let Some(next) = self.pick_next(true) {
                 self.play_from_queue(&ctx, next);
             }
         }
@@ -1312,6 +1467,27 @@ impl App {
             if ui.button("⏭").clicked() {
                 self.next_track(ctx);
             }
+            if ui
+                .selectable_label(self.shuffle, "🔀")
+                .on_hover_text("Перемешивать очередь")
+                .clicked()
+            {
+                self.shuffle = !self.shuffle;
+                self.save_settings();
+            }
+            let repeat_hint = match self.repeat {
+                RepeatMode::Off => "Повтор выключен",
+                RepeatMode::All => "Повтор очереди",
+                RepeatMode::One => "Повтор трека",
+            };
+            if ui
+                .button(self.repeat.label())
+                .on_hover_text(repeat_hint)
+                .clicked()
+            {
+                self.repeat = self.repeat.next();
+                self.save_settings();
+            }
             if ui.button("⏹").clicked() {
                 self.audio.stop();
                 self.stream = None;
@@ -1355,6 +1531,20 @@ impl App {
                 self.save_settings();
             }
             if ui
+                .add_enabled(self.current.is_some(), egui::Button::new("❤"))
+                .on_hover_text("Лайкнуть текущий трек (нужен вход)")
+                .clicked()
+            {
+                self.current_track_action(ctx, false);
+            }
+            if ui
+                .add_enabled(self.current.is_some(), egui::Button::new("⇄"))
+                .on_hover_text("Репостнуть текущий трек (нужен вход)")
+                .clicked()
+            {
+                self.current_track_action(ctx, true);
+            }
+            if ui
                 .add_enabled(self.stream.is_some(), egui::Button::new("⬇"))
                 .on_hover_text("Скачать текущий трек")
                 .clicked()
@@ -1364,6 +1554,9 @@ impl App {
         });
         if self.loading_stream {
             ui.label("Загружаем поток…");
+        }
+        if let Some(s) = &self.action_status {
+            ui.label(RichText::new(s).weak());
         }
         if let Some(s) = &self.download_status {
             ui.label(RichText::new(s).weak());
@@ -1385,11 +1578,17 @@ fn fmt_secs(s: u64) -> String {
 }
 
 fn main() -> eframe::Result {
+    let (w, h, icon) = tray::app_icon_rgba();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1180.0, 760.0])
             .with_min_inner_size([860.0, 560.0])
-            .with_title("Mecode SoundCloud"),
+            .with_title("Mecode SoundCloud")
+            .with_icon(egui::IconData {
+                width: w,
+                height: h,
+                rgba: icon,
+            }),
         ..Default::default()
     };
     eframe::run_native(
