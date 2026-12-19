@@ -63,5 +63,5 @@ desktop/src/   main.rs (UI + app state), audio.rs (rodio engine), hls.rs (segmen
   yet show the current like/repost state.
 - Tray and media keys are implemented for Windows; other platforms get the tray
   menu where the platform allows it, media keys are Windows-only.
-- Comments: view and post from the GUI (💬 button on any track row); posting and
-  deleting also via CLI (`commentpost`, `commentdel`).
+- Comments: view, post and delete from the GUI (💬 button on any track row);
+  posting and deleting also via CLI (`commentpost`, `commentdel`).

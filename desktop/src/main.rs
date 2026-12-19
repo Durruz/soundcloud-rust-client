@@ -1594,6 +1594,7 @@ impl App {
                 ui.label("Загружаем комментарии…");
             });
         }
+        let mut to_delete: Option<u64> = None;
         egui::ScrollArea::vertical()
             .max_height(200.0)
             .show(ui, |ui| {
@@ -1604,14 +1605,38 @@ impl App {
                         .and_then(|u| u.as_str())
                         .unwrap_or("?");
                     let body = c.get("body").and_then(|b| b.as_str()).unwrap_or("");
-                    ui.label(RichText::new(format!("@{user}")).strong());
-                    ui.label(body);
+                    let cid = c.get("id").and_then(|i| i.as_u64());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("@{user}")).strong());
+                        ui.label(body);
+                        if let Some(cid) = cid {
+                            if ui
+                                .small_button("🗑")
+                                .on_hover_text("Удалить комментарий")
+                                .clicked()
+                            {
+                                to_delete = Some(cid);
+                            }
+                        }
+                    });
                     ui.separator();
                 }
                 if !self.comments_loading && self.comments.is_empty() {
                     ui.label(RichText::new("Комментариев нет.").weak());
                 }
             });
+        if let Some(cid) = to_delete {
+            let client = self.client.clone();
+            spawn_client(
+                ctx.clone(),
+                self.tx.clone(),
+                client,
+                move |c| {
+                    c.delete_comment(ResourceId::Id(cid)).map_err(|e| e.to_string())
+                },
+                move |res| Msg::CommentPosted(res.map(|_| cid)),
+            );
+        }
         ui.horizontal(|ui| {
             let resp = ui.add(
                 egui::TextEdit::singleline(&mut self.comment_text)
